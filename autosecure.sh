@@ -187,11 +187,6 @@ _parse_static_blocklist_file() {
     ' "$file" | sort -u
 }
 
-_parse_alienvault_file() {
-    local file="$1"
-    awk -F'#' '/^[0-9]/ { gsub(/[[:space:]]+/, "", $1); print $1 }' "$file" | sort -u
-}
-
 _is_valid_ip_or_cidr() {
     local ip="$1"
 
@@ -672,26 +667,17 @@ _collect_feed_data() {
 
     local urls=(
         "https://www.spamhaus.org/drop/drop.txt"
-        "https://www.spamhaus.org/drop/edrop.txt"
         "https://feeds.dshield.org/block.txt"
-        "https://feodotracker.abuse.ch/downloads/ipblocklist.txt"
-        "https://reputation.alienvault.com/reputation.data"
     )
 
     local files=(
         "${TMP_DIR}/spamhaus_drop.txt"
-        "${TMP_DIR}/spamhaus_edrop.txt"
         "${TMP_DIR}/dshield_drop.txt"
-        "${TMP_DIR}/feodo_ipblocklist.txt"
-        "${TMP_DIR}/alienvault_reputation.txt"
     )
 
     local parsers=(
         "static"
-        "static"
         "dshield"
-        "static"
-        "alienvault"
     )
 
     while IFS= read -r extra; do
@@ -731,9 +717,6 @@ _collect_feed_data() {
         case "$parser" in
             dshield)
                 _parse_dshield_file "$file" > "$parsed_file"
-                ;;
-            alienvault)
-                _parse_alienvault_file "$file" > "$parsed_file"
                 ;;
             *)
                 _parse_static_blocklist_file "$file" > "$parsed_file"
