@@ -8,7 +8,13 @@ fi
 
 URLS=(
   "https://www.spamhaus.org/drop/drop.txt"
+  "https://www.spamhaus.org/drop/dropv6.txt"
   "https://feeds.dshield.org/block.txt"
+  "https://rules.emergingthreats.net/blockrules/compromised-ips.txt"
+  "https://lists.blocklist.de/lists/strongips.txt"
+  "https://www.binarydefense.com/banlist.txt"
+  "https://blocklist.greensnow.co/greensnow.txt"
+  "https://raw.githubusercontent.com/stamparm/ipsum/master/levels/5.txt"
   # Disabled: Spamhaus EDROP has been merged into drop.txt (empty file).
   # "https://www.spamhaus.org/drop/edrop.txt"
   # Disabled: Feodo Tracker IP blocklist is frozen (last updated 2026-03-04).
