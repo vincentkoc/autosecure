@@ -68,7 +68,13 @@ sudo ./autosecure.sh
 ## Current Feed Sources
 
 - `https://www.spamhaus.org/drop/drop.txt` (Spamhaus DROP; now includes former EDROP entries)
+- `https://www.spamhaus.org/drop/dropv6.txt` (Spamhaus IPv6 DROP)
 - `https://feeds.dshield.org/block.txt` (SANS ISC / DShield Top Attackers)
+- `https://rules.emergingthreats.net/blockrules/compromised-ips.txt` (Emerging Threats Compromised IPs)
+- `https://lists.blocklist.de/lists/strongips.txt` (Blocklist.de Strong IPs — repeat attackers)
+- `https://www.binarydefense.com/banlist.txt` (Binary Defense Systems Artillery Banlist)
+- `https://blocklist.greensnow.co/greensnow.txt` (GreenSnow Attack Blocklist)
+- `https://raw.githubusercontent.com/stamparm/ipsum/master/levels/5.txt` (IPsum Level 5 — 5+ feed consensus)
 
 Additional URLs to parse can be passed in using the environment variable `AUTOSECURE_EXTRA_FEEDS` as comma-separated strings. Deprecated or frozen feeds (`Spamhaus EDROP`, `Feodo Tracker`, `AlienVault`, and `ZeusTracker`) have been removed.
 

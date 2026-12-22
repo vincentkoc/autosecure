@@ -177,7 +177,7 @@ _parse_dshield_file() {
 _parse_static_blocklist_file() {
     local file="$1"
     awk '
-        /^(;|#|$)/ { next }
+        /^[[:space:]]*(;|#|$)/ { next }
         {
             ip = $1
             sub(/\r$/, "", ip)
@@ -667,17 +667,35 @@ _collect_feed_data() {
 
     local urls=(
         "https://www.spamhaus.org/drop/drop.txt"
+        "https://www.spamhaus.org/drop/dropv6.txt"
         "https://feeds.dshield.org/block.txt"
+        "https://rules.emergingthreats.net/blockrules/compromised-ips.txt"
+        "https://lists.blocklist.de/lists/strongips.txt"
+        "https://www.binarydefense.com/banlist.txt"
+        "https://blocklist.greensnow.co/greensnow.txt"
+        "https://raw.githubusercontent.com/stamparm/ipsum/master/levels/5.txt"
     )
 
     local files=(
         "${TMP_DIR}/spamhaus_drop.txt"
+        "${TMP_DIR}/spamhaus_dropv6.txt"
         "${TMP_DIR}/dshield_drop.txt"
+        "${TMP_DIR}/emerging_threats_compromised.txt"
+        "${TMP_DIR}/blocklist_de_strongips.txt"
+        "${TMP_DIR}/binarydefense_banlist.txt"
+        "${TMP_DIR}/greensnow_blocklist.txt"
+        "${TMP_DIR}/ipsum_level5.txt"
     )
 
     local parsers=(
         "static"
+        "static"
         "dshield"
+        "static"
+        "static"
+        "static"
+        "static"
+        "static"
     )
 
     while IFS= read -r extra; do
