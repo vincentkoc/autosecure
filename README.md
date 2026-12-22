@@ -67,13 +67,10 @@ sudo ./autosecure.sh
 
 ## Current Feed Sources
 
-- `https://www.spamhaus.org/drop/drop.txt`
-- `https://www.spamhaus.org/drop/edrop.txt`
-- `https://feeds.dshield.org/block.txt`
-- `https://feodotracker.abuse.ch/downloads/ipblocklist.txt`
-- `https://reputation.alienvault.com/reputation.data`
+- `https://www.spamhaus.org/drop/drop.txt` (Spamhaus DROP; now includes former EDROP entries)
+- `https://feeds.dshield.org/block.txt` (SANS ISC / DShield Top Attackers)
 
-Additional URLs to parse can be passed in using the enviroment variable `AUTOSECURE_EXTRA_FEEDS` as comma seperated strings. Just a note the `ZeusTracker` feed is intentionally disabled because the endpoint is no longer available.
+Additional URLs to parse can be passed in using the environment variable `AUTOSECURE_EXTRA_FEEDS` as comma-separated strings. Deprecated or frozen feeds (`Spamhaus EDROP`, `Feodo Tracker`, `AlienVault`, and `ZeusTracker`) have been removed.
 
 If you want to discover more sources, see: [threatfeeds.io](https://threatfeeds.io/)
 

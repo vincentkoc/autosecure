@@ -8,10 +8,13 @@ fi
 
 URLS=(
   "https://www.spamhaus.org/drop/drop.txt"
-  "https://www.spamhaus.org/drop/edrop.txt"
   "https://feeds.dshield.org/block.txt"
-  "https://feodotracker.abuse.ch/downloads/ipblocklist.txt"
-  "https://reputation.alienvault.com/reputation.data"
+  # Disabled: Spamhaus EDROP has been merged into drop.txt (empty file).
+  # "https://www.spamhaus.org/drop/edrop.txt"
+  # Disabled: Feodo Tracker IP blocklist is frozen (last updated 2026-03-04).
+  # "https://feodotracker.abuse.ch/downloads/ipblocklist.txt"
+  # Disabled: AlienVault reputation.data is frozen (last modified 2021-11-12).
+  # "https://reputation.alienvault.com/reputation.data"
   # Disabled: ZeusTracker endpoint is no longer available.
   # "https://zeustracker.abuse.ch/blocklist.php?download=ipblocklist"
 )
