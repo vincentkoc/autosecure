@@ -43,6 +43,24 @@ dshield_got="$(_parse_dshield_file "$tmpdir/dshield.txt")"
 dshield_expected=$'1.2.3.0/24\n9.9.9.0/24'
 assert_eq "$dshield_expected" "$dshield_got" "dshield range parsing"
 
+cat > "$tmpdir/dropv6.txt" <<'DATA'
+; Spamhaus IPv6 DROP List
+  ; indented comment
+2001:678:254::/48 ; SBL697648
+2001:678:6c0::/48 ; SBL624855
+2001:678:254::/48 ; SBL697648
+DATA
+
+dropv6_got="$(_parse_static_blocklist_file "$tmpdir/dropv6.txt")"
+dropv6_expected=$'2001:678:254::/48\n2001:678:6c0::/48'
+assert_eq "$dropv6_expected" "$dropv6_got" "spamhaus dropv6 parsing"
+
+printf '  # indented hash comment\r\n198.51.100.10\r\n   \r\n203.0.113.20\r\n' > "$tmpdir/crlf_feed.txt"
+crlf_got="$(_parse_static_blocklist_file "$tmpdir/crlf_feed.txt")"
+crlf_expected=$'198.51.100.10\n203.0.113.20'
+assert_eq "$crlf_expected" "$crlf_got" "crlf and indented comment parsing"
+
+
 if _is_valid_ip_or_cidr "1.2.3.4"; then
   printf 'PASS: ipv4 validation\n'
 else
