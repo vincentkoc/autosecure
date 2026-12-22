@@ -9,9 +9,13 @@ autosecure \- apply threat-feed IP block rules to local firewall backends
 downloads threat-feed blocklists, validates and normalizes CIDRs, then applies
 blocking rules to one backend:
 .BR iptables ,
+.BR firewalld ,
+.BR ufw ,
 .BR nft ,
+.BR pf ,
+.BR csf ,
 or
-.BR pf .
+.BR ipfw .
 It supports cached fallback behavior when fresh downloads fail.
 .SH OPTIONS
 .TP
@@ -38,9 +42,13 @@ Print version and exit.
 Backend selection:
 .BR auto ,
 .BR iptables ,
+.BR firewalld ,
+.BR ufw ,
 .BR nft ,
+.BR pf ,
+.BR csf ,
 or
-.BR pf .
+.BR ipfw .
 Default:
 .BR auto .
 .TP
@@ -83,6 +91,21 @@ or
 .BR 1 .
 Default:
 .BR 1 .
+.TP
+.B AUTOSECURE_CSF_DENY_FILE
+Path to CSF deny file for the csf backend.
+Default:
+.BR /etc/csf/csf.deny .
+.TP
+.B AUTOSECURE_IPFW_TABLE
+Table name for the FreeBSD ipfw backend.
+Default:
+.BR autosecure .
+.TP
+.B AUTOSECURE_IPFW_RULE_NUM
+Rule number for the FreeBSD ipfw backend.
+Default:
+.BR 100 .
 .SH FILES
 .TP
 .B /var/lib/autosecure/blocked_ips.txt
@@ -121,5 +144,8 @@ Dry-run preview with explicit file:
 .B sudo autosecure.sh \-\-dry-run \-\-dry-run-output /tmp/autosecure-rules.txt
 .SH SEE ALSO
 .BR iptables (8),
+.BR firewall-cmd (1),
+.BR ufw (8),
 .BR nft (8),
-.BR pfctl (8)
+.BR pfctl (8),
+.BR ipfw (8)
