@@ -20,7 +20,7 @@ CACHE_FILE="${STATE_DIR}/blocked_ips.txt"
 DOWNLOADER=""
 AUTOSECURE_VERSION="${AUTOSECURE_VERSION:-dev}"
 
-# Firewall backend: auto|iptables|firewalld|ufw|nft|pf
+# Firewall backend: auto|iptables|firewalld|ufw|nft|pf|csf|ipfw
 AUTOSECURE_FIREWALL_BACKEND="${AUTOSECURE_FIREWALL_BACKEND:-${FIREWALL_BACKEND:-auto}}"
 FIREWALL_BACKEND="$AUTOSECURE_FIREWALL_BACKEND"
 
@@ -54,10 +54,22 @@ UFW_BIN=""
 NFT_BIN=""
 NFT_TABLE="${NFT_TABLE:-autosecure}"
 
-# pf (macOS) settings
+# pf (macOS / OpenBSD / FreeBSD) settings
 PFCTL_BIN=""
 PF_ANCHOR="${PF_ANCHOR:-autosecure}"
 PF_ANCHOR_FILE="/etc/pf.anchors/${PF_ANCHOR}"
+
+# csf (ConfigServer Security & Firewall) settings
+CSF_BIN=""
+AUTOSECURE_CSF_DENY_FILE="${AUTOSECURE_CSF_DENY_FILE:-${CSF_DENY_FILE:-/etc/csf/csf.deny}}"
+CSF_DENY_FILE="$AUTOSECURE_CSF_DENY_FILE"
+
+# ipfw (FreeBSD) settings
+IPFW_BIN=""
+AUTOSECURE_IPFW_TABLE="${AUTOSECURE_IPFW_TABLE:-${IPFW_TABLE:-autosecure}}"
+IPFW_TABLE="$AUTOSECURE_IPFW_TABLE"
+AUTOSECURE_IPFW_RULE_NUM="${AUTOSECURE_IPFW_RULE_NUM:-${IPFW_RULE_NUM:-100}}"
+IPFW_RULE_NUM="$AUTOSECURE_IPFW_RULE_NUM"
 
 # Additional feeds (comma-separated)
 # Example: AUTOSECURE_EXTRA_FEEDS="https://example.com/feed1.txt,https://example.com/feed2.txt"
@@ -91,13 +103,16 @@ Options:
   -V, --version   Show version and exit.
 
 Environment:
-  AUTOSECURE_FIREWALL_BACKEND=auto|iptables|firewalld|ufw|nft|pf
+  AUTOSECURE_FIREWALL_BACKEND=auto|iptables|firewalld|ufw|nft|pf|csf|ipfw
   AUTOSECURE_RULE_POSITION=append|top
   AUTOSECURE_XTABLES_WAIT=<seconds>
   AUTOSECURE_IPV6_ENABLE=0|1
   AUTOSECURE_IPSET_ENABLE=0|1
   AUTOSECURE_EXTRA_FEEDS=<url1,url2,...>
   AUTOSECURE_EGF=0|1
+  AUTOSECURE_CSF_DENY_FILE=<path>
+  AUTOSECURE_IPFW_TABLE=<name>
+  AUTOSECURE_IPFW_RULE_NUM=<number>
 EOF
 }
 
@@ -553,6 +568,54 @@ _render_pf_dry_run() {
     } >> "$out_file"
 }
 
+_render_csf_dry_run() {
+    local list_file="$1"
+    local out_file="$2"
+    local ip=""
+
+    {
+        echo "[csf] deny file preview"
+        echo "deny_file: ${CSF_DENY_FILE}"
+        echo
+        echo "managed block:"
+        echo "# BEGIN AUTOSECURE"
+        while IFS= read -r ip; do
+            [ -n "$ip" ] || continue
+            if _ip_matches_family v6 "$ip" && [ "$IPV6_ENABLE" -ne 1 ]; then
+                continue
+            fi
+            echo "${ip} # autosecure"
+        done < "$list_file"
+        echo "# END AUTOSECURE"
+        echo
+        echo "would run: ${CSF_BIN} -r"
+    } >> "$out_file"
+}
+
+_render_ipfw_dry_run() {
+    local list_file="$1"
+    local out_file="$2"
+    local ip=""
+
+    {
+        echo "[ipfw] table and rule preview"
+        echo "table: ${IPFW_TABLE}"
+        echo "rule_num: ${IPFW_RULE_NUM}"
+        echo
+        echo "would run: ${IPFW_BIN} table ${IPFW_TABLE} create type addr"
+        echo "would run: ${IPFW_BIN} table ${IPFW_TABLE} flush"
+        while IFS= read -r ip; do
+            [ -n "$ip" ] || continue
+            echo "would run: ${IPFW_BIN} table ${IPFW_TABLE} add ${ip}"
+        done < "$list_file"
+        echo "would run: ${IPFW_BIN} -q delete ${IPFW_RULE_NUM}"
+        echo "would run: ${IPFW_BIN} -q add ${IPFW_RULE_NUM} deny ip from table(${IPFW_TABLE}) to any in"
+        if [ "$EGF" -ne 0 ]; then
+            echo "would run: ${IPFW_BIN} -q add ${IPFW_RULE_NUM} deny ip from any to table(${IPFW_TABLE}) out"
+        fi
+    } >> "$out_file"
+}
+
 _write_dry_run_report() {
     local list_file="$1"
     local report_file="${DRY_RUN_OUTPUT}"
@@ -586,8 +649,12 @@ _write_dry_run_report() {
 
     case "$FIREWALL_BACKEND" in
         iptables) _render_iptables_dry_run "$list_file" "$report_file" ;;
+        firewalld) _render_firewalld_dry_run "$list_file" "$report_file" ;;
+        ufw) _render_ufw_dry_run "$list_file" "$report_file" ;;
         nft) _render_nft_dry_run "$list_file" "$report_file" ;;
         pf) _render_pf_dry_run "$list_file" "$report_file" ;;
+        csf) _render_csf_dry_run "$list_file" "$report_file" ;;
+        ipfw) _render_ipfw_dry_run "$list_file" "$report_file" ;;
     esac
 
     printf '%s\n' "$report_file"
@@ -598,23 +665,40 @@ _detect_firewall_backend() {
         return 0
     fi
 
-    if [ "$(uname -s)" = "Darwin" ]; then
-        FIREWALL_BACKEND="pf"
-        return 0
-    fi
+    case "$(uname -s)" in
+        Darwin|OpenBSD)
+            FIREWALL_BACKEND="pf"
+            return 0
+            ;;
+        FreeBSD)
+            if command -v ipfw >/dev/null 2>&1; then
+                FIREWALL_BACKEND="ipfw"
+                return 0
+            fi
+            if command -v pfctl >/dev/null 2>&1; then
+                FIREWALL_BACKEND="pf"
+                return 0
+            fi
+            ;;
+    esac
 
     if command -v nft >/dev/null 2>&1; then
         FIREWALL_BACKEND="nft"
         return 0
     fi
 
-    if command -v firewall-cmd --state >/dev/null 2>&1; then
+    if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
         FIREWALL_BACKEND="firewalld"
         return 0
     fi
 
     if command -v ufw >/dev/null 2>&1; then
         FIREWALL_BACKEND="ufw"
+        return 0
+    fi
+
+    if command -v csf >/dev/null 2>&1; then
+        FIREWALL_BACKEND="csf"
         return 0
     fi
 
@@ -653,12 +737,16 @@ _validate_settings() {
     esac
 
     case "$FIREWALL_BACKEND" in
-        auto|iptables|firewalld|ufw|nft|pf) ;;
-        *) _die "FIREWALL_BACKEND must be auto|iptables|firewalld|ufw|nft|pf (got: ${FIREWALL_BACKEND})" ;;
+        auto|iptables|firewalld|ufw|nft|pf|csf|ipfw) ;;
+        *) _die "FIREWALL_BACKEND must be auto|iptables|firewalld|ufw|nft|pf|csf|ipfw (got: ${FIREWALL_BACKEND})" ;;
     esac
 
     if ! [[ "$XTABLES_WAIT" =~ ^[0-9]+$ ]]; then
         _die "XTABLES_WAIT must be an integer (got: ${XTABLES_WAIT})"
+    fi
+
+    if ! [[ "$IPFW_RULE_NUM" =~ ^[0-9]+$ ]]; then
+        _die "IPFW_RULE_NUM must be an integer (got: ${IPFW_RULE_NUM})"
     fi
 }
 
@@ -1108,6 +1196,7 @@ _pf_bootstrap_anchor() {
     local load_line="load anchor \"${PF_ANCHOR}\" from \"${PF_ANCHOR_FILE}\""
     local changed=0
 
+    mkdir -p "$(dirname "$PF_ANCHOR_FILE")"
     touch "$PF_ANCHOR_FILE"
 
     if ! grep -qF "$anchor_line" /etc/pf.conf; then
@@ -1134,9 +1223,10 @@ _pf_bootstrap_anchor() {
 _apply_with_pf() {
     local list_file="$1"
 
-    if [ "$(uname -s)" != "Darwin" ]; then
-        _die "pf backend is intended for macOS/Darwin."
-    fi
+    case "$(uname -s)" in
+        Darwin|OpenBSD|FreeBSD) ;;
+        *) _die "pf backend is intended for macOS/Darwin, OpenBSD, or FreeBSD." ;;
+    esac
 
     _pf_bootstrap_anchor
 
@@ -1166,6 +1256,76 @@ PFEOF
     v4_count="$(_count_family_entries v4 "$list_file")"
     v6_count="$(_count_family_entries v6 "$list_file")"
     _log "[pf] Applied anchor ruleset '${PF_ANCHOR}' (entries: total=${total_count}, ipv4=${v4_count}, ipv6=${v6_count})."
+}
+
+_apply_with_csf() {
+    local list_file="$1"
+    local tmp_deny="${TMP_DIR}/csf.deny.new"
+    local ip=""
+    local v4_count=0
+    local v6_count=0
+
+    mkdir -p "$(dirname "$CSF_DENY_FILE")"
+    if [ -f "$CSF_DENY_FILE" ]; then
+        awk '
+            /^# BEGIN AUTOSECURE$/ { in_block=1; next }
+            /^# END AUTOSECURE$/ { in_block=0; next }
+            !in_block { print }
+        ' "$CSF_DENY_FILE" > "$tmp_deny"
+    else
+        : > "$tmp_deny"
+    fi
+
+    {
+        echo "# BEGIN AUTOSECURE"
+        while IFS= read -r ip; do
+            [ -n "$ip" ] || continue
+            if _ip_matches_family v4 "$ip"; then
+                printf '%s # autosecure\n' "$ip"
+                v4_count=$((v4_count + 1))
+            elif [ "$IPV6_ENABLE" -eq 1 ]; then
+                printf '%s # autosecure\n' "$ip"
+                v6_count=$((v6_count + 1))
+            fi
+        done < "$list_file"
+        echo "# END AUTOSECURE"
+    } >> "$tmp_deny"
+
+    cat "$tmp_deny" > "$CSF_DENY_FILE"
+    rm -f "$tmp_deny"
+
+    "$CSF_BIN" -r >/dev/null
+    _log "[csf] Applied managed block in '${CSF_DENY_FILE}' (entries: ipv4=${v4_count}, ipv6=${v6_count})."
+}
+
+_apply_with_ipfw() {
+    local list_file="$1"
+    local ip=""
+    local total_count=0
+    local v4_count=0
+    local v6_count=0
+
+    "$IPFW_BIN" table "$IPFW_TABLE" create type addr >/dev/null 2>&1 || true
+    "$IPFW_BIN" table "$IPFW_TABLE" flush
+
+    while IFS= read -r ip; do
+        [ -n "$ip" ] || continue
+        "$IPFW_BIN" table "$IPFW_TABLE" add "$ip" >/dev/null
+        total_count=$((total_count + 1))
+        if _ip_matches_family v4 "$ip"; then
+            v4_count=$((v4_count + 1))
+        else
+            v6_count=$((v6_count + 1))
+        fi
+    done < "$list_file"
+
+    "$IPFW_BIN" -q delete "$IPFW_RULE_NUM" >/dev/null 2>&1 || true
+    "$IPFW_BIN" -q add "$IPFW_RULE_NUM" deny ip from "table(${IPFW_TABLE})" to any in
+    if [ "$EGF" -ne 0 ]; then
+        "$IPFW_BIN" -q add "$IPFW_RULE_NUM" deny ip from any to "table(${IPFW_TABLE})" out
+    fi
+
+    _log "[ipfw] Applied table '${IPFW_TABLE}' at rule ${IPFW_RULE_NUM} (entries: total=${total_count}, ipv4=${v4_count}, ipv6=${v6_count})."
 }
 
 main() {
@@ -1318,6 +1478,39 @@ main() {
                 _log "IPSET_ENABLE ignored for pf backend."
             fi
             ;;
+        csf)
+            if command -v csf >/dev/null 2>&1; then
+                CSF_BIN="$(command -v csf)"
+            elif [ "$DRY_RUN" -eq 1 ]; then
+                CSF_BIN="csf"
+            else
+                _die "Required command not found: csf"
+            fi
+            if [ "$IPSET_ENABLE" -eq 1 ]; then
+                _log "IPSET_ENABLE ignored for csf backend."
+            fi
+            if [ "$RULE_POSITION" != "append" ]; then
+                _log "RULE_POSITION ignored for csf backend."
+            fi
+            ;;
+        ipfw)
+            if command -v ipfw >/dev/null 2>&1; then
+                IPFW_BIN="$(command -v ipfw)"
+            elif [ "$DRY_RUN" -eq 1 ]; then
+                IPFW_BIN="ipfw"
+            else
+                _die "Required command not found: ipfw"
+            fi
+            if [ "$IPV6_ENABLE" -eq 0 ]; then
+                _log "ipfw backend handles both IPv4/IPv6 tables. 'IPV6_ENABLE' ignored."
+            fi
+            if [ "$IPSET_ENABLE" -eq 1 ]; then
+                _log "IPSET_ENABLE ignored for ipfw backend."
+            fi
+            if [ "$RULE_POSITION" != "append" ]; then
+                _log "RULE_POSITION ignored for ipfw backend."
+            fi
+            ;;
         *)
             _die "Unsupported FIREWALL_BACKEND: ${FIREWALL_BACKEND}"
             ;;
@@ -1366,6 +1559,8 @@ main() {
         ufw) _apply_with_ufw "$active_list" ;;
         nft) _apply_with_nft "$active_list" ;;
         pf) _apply_with_pf "$active_list" ;;
+        csf) _apply_with_csf "$active_list" ;;
+        ipfw) _apply_with_ipfw "$active_list" ;;
     esac
 
     _log "Completed using backend: ${FIREWALL_BACKEND}."
