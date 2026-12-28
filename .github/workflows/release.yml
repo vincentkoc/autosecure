@@ -35,7 +35,6 @@ jobs:
             exit 1
           fi
           echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
-          echo "RELEASE_VERSION=${TAG#v}" >> "$GITHUB_ENV"
 
       - name: Install shellcheck
         run: sudo apt-get update && sudo apt-get install -y shellcheck
@@ -62,52 +61,9 @@ jobs:
 
       - name: Build release artifacts
         run: |
-          set -euo pipefail
-          VERSION="${RELEASE_VERSION}"
-          DIST_DIR="dist"
-          RELEASE_TAG="${RELEASE_TAG}"
-          PKG_DIR="autosecure-${RELEASE_TAG}"
-
-          mkdir -p "${DIST_DIR}/${PKG_DIR}"
-          cp autosecure.sh README.md LICENSE.md "${DIST_DIR}/${PKG_DIR}/"
-
-          TAR_NAME="autosecure-${RELEASE_TAG}.tar.gz"
-          tar -czf "${DIST_DIR}/${TAR_NAME}" -C "${DIST_DIR}" "${PKG_DIR}"
-
-          # Build package variants for major Linux CPU architectures.
-          for DEB_ARCH in amd64 arm64; do
-            case "$DEB_ARCH" in
-              amd64) RPM_ARCH="x86_64" ;;
-              arm64) RPM_ARCH="aarch64" ;;
-              *)
-                echo "Unsupported deb arch: $DEB_ARCH"
-                exit 1
-                ;;
-            esac
-
-            sed -e "s/__VERSION__/${VERSION}/g" \
-                -e "s/__ARCH__/${DEB_ARCH}/g" \
-                packaging/nfpm.yaml > "${DIST_DIR}/nfpm-deb-${DEB_ARCH}.yaml"
-
-            nfpm package \
-              --config "${DIST_DIR}/nfpm-deb-${DEB_ARCH}.yaml" \
-              --packager deb \
-              --target "${DIST_DIR}/autosecure_${VERSION}_${DEB_ARCH}.deb"
-
-            sed -e "s/__VERSION__/${VERSION}/g" \
-                -e "s/__ARCH__/${RPM_ARCH}/g" \
-                packaging/nfpm.yaml > "${DIST_DIR}/nfpm-rpm-${RPM_ARCH}.yaml"
-
-            nfpm package \
-              --config "${DIST_DIR}/nfpm-rpm-${RPM_ARCH}.yaml" \
-              --packager rpm \
-              --target "${DIST_DIR}/autosecure-${VERSION}-1.${RPM_ARCH}.rpm"
-          done
-
-          (
-            cd "${DIST_DIR}"
-            sha256sum autosecure-*.tar.gz autosecure_*.deb autosecure-*.rpm > sha256sums.txt
-          )
+          shellcheck scripts/build-release.sh tests/test_release.sh
+          bash scripts/build-release.sh "$RELEASE_TAG"
+          bash tests/test_release.sh "$RELEASE_TAG"
 
       - name: Generate changelog artifact
         run: |
@@ -246,6 +202,9 @@ jobs:
             dist/autosecure-*.tar.gz
             dist/autosecure_*.deb
             dist/autosecure-*.rpm
+            dist/autosecure-*.apk
+            dist/autosecure.nix
+            dist/freebsd-port-*.tar.gz
             dist/sha256sums.txt
             dist/sha256sums.txt.sig
             dist/sha256sums.txt.pem

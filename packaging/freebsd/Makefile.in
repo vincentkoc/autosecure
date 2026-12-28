@@ -1,0 +1,29 @@
+PORTNAME=	autosecure
+DISTVERSIONPREFIX=	v
+DISTVERSION=	@VERSION@
+CATEGORIES=	security
+MASTER_SITES=	https://github.com/vincentkoc/autosecure/releases/download/v${DISTVERSION}/
+
+MAINTAINER=	vincentkoc@ieee.org
+COMMENT=	Refresh firewall blocklists from threat feeds
+WWW=		https://github.com/vincentkoc/autosecure
+
+LICENSE=	MIT
+LICENSE_FILE=	${WRKSRC}/LICENSE.md
+
+RUN_DEPENDS=	bash:shells/bash \
+		curl:ftp/curl
+
+USES=		shebangfix
+SHEBANG_FILES=	autosecure.sh
+NO_ARCH=	yes
+NO_BUILD=	yes
+
+PLIST_FILES=	bin/autosecure \
+		share/man/man8/autosecure.8.gz
+
+do-install:
+	${INSTALL_SCRIPT} ${WRKSRC}/autosecure.sh ${STAGEDIR}${PREFIX}/bin/autosecure
+	${INSTALL_MAN} ${WRKSRC}/man/autosecure.8 ${STAGEDIR}${PREFIX}/share/man/man8
+
+.include <bsd.port.mk>

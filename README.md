@@ -59,6 +59,47 @@ sudo dnf install autosecure
 </details>
 
 <details>
+<summary>Alpine Linux, Nix and FreeBSD (stable release downloads)</summary>
+
+Look for these files on the [release page](https://github.com/vincentkoc/autosecure/releases). Older releases don’t have them. Installing a package doesn’t schedule a job or apply any rules.
+
+**Verify before installing.** Download the files you need along with `sha256sums.txt`, `sha256sums.txt.sig` and `sha256sums.txt.pem` into an empty directory. For a tag build, set `TAG` to the release tag and run:
+
+```bash
+cosign verify-blob sha256sums.txt \
+  --signature sha256sums.txt.sig --certificate sha256sums.txt.pem \
+  --certificate-identity "https://github.com/vincentkoc/autosecure/.github/workflows/release.yml@refs/tags/${TAG}" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Only continue if the signature is valid. Use `sha256sum` (`sha256 -q` on FreeBSD) on each package or recipe and compare its hash and filename with the signed manifest. For manual builds verify the actual workflow ref instead of assuming a tag build.
+
+**Alpine:** the `noarch` APK uses Bash, curl and nftables. This is a local package, not an Alpine repository package. After verifying the signed checksums above, install just that file as root (`--allow-untrusted` applies to this command because there’s no Alpine repository signature):
+
+```sh
+apk add --allow-untrusted "./autosecure-${TAG#v}-r0.apk"
+```
+
+**Nix on Linux:** download `autosecure.nix`. It fetches the exact release archive by SHA-256 and includes the tools for nftables. With `<nixpkgs>` configured:
+
+```bash
+nix-build -E 'with import <nixpkgs> {}; callPackage ./autosecure.nix {}'
+./result/bin/autosecure --help
+```
+
+**FreeBSD:** download `freebsd-port-${TAG}.tar.gz`. This is a local port, not a prebuilt `pkg`. With an up-to-date Ports tree, extract it in an empty directory and build the package:
+
+```sh
+tar -xzf "freebsd-port-${TAG}.tar.gz"
+cd autosecure
+make package
+```
+
+Use `pkg add` on the resulting package. Choose `ipfw` or set up a `pf` anchor before your first run.
+
+</details>
+
+<details>
 <summary>Script only</summary>
 
 ```bash

@@ -79,6 +79,7 @@ jobs:
 
             def install
               bin.install "autosecure.sh" => "autosecure"
+              man8.install "man/autosecure.8" if File.exist?("man/autosecure.8")
               doc.install "README.md", "LICENSE.md"
             end
           end
