@@ -4,7 +4,7 @@ platform: linux
 version: __VERSION__
 section: net
 priority: optional
-maintainer: Autosecure Contributors <noreply@github.com>
+maintainer: Vincent Koc <vincentkoc@ieee.org>
 description: |
   Autosecure downloads known bad-IP blocklists and applies blocking rules
   to a selected local firewall.
