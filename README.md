@@ -86,11 +86,7 @@ cosign verify-blob sha256sums.txt \
 
 Only continue if the signature is valid. Use `sha256sum` (`sha256 -q` on FreeBSD) on each package or recipe and compare its hash and filename with the signed manifest. For manual builds verify the actual workflow ref instead of assuming a tag build.
 
-**Alpine:** check the [signed manifest and repository status](docs/cloudsmith.md#debian-rpm-and-alpine) before installing. The `noarch` APK uses Bash, curl, jq and nftables. This is a local package, not an Alpine repository package. After verifying the signed checksums above, install just that file as root (`--allow-untrusted` applies to this command because there’s no Alpine repository signature):
-
-```sh
-apk add --allow-untrusted "./autosecure-${TAG#v}-r0.apk"
-```
+**Alpine:** [install the signed `3.0.0-r1` package](docs/cloudsmith.md#alpine-linux). The APK and index are both signed. Use the versioned repository, not the unsigned `r0` file attached to the GitHub release.
 
 **Nix on Linux:** [use the signed x86_64 cache](docs/cloudsmith.md#nix-on-linux) or download `autosecure.nix` to build locally. It fetches the exact release archive by SHA-256 and includes the tools for nftables. With `<nixpkgs>` configured:
 

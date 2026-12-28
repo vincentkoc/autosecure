@@ -6,7 +6,26 @@
 
 Keep repository verification enabled. The Cloudsmith GPG fingerprint for this repository is `5340B8FDB5A098F113B2546CCB49AEAA2BF40784`. Use APT's signed index for Debian/Ubuntu, and the embedded RPM signature for DNF. Cloudsmith can change package bytes when it signs them; a GitHub RPM checksum or detached signature is not a substitute for `rpmkeys --checksig` on the repository RPM.
 
-Alpine uses a separate [repository RSA key](https://dl.cloudsmith.io/public/vincentkoc/autosecure/rsa.C618433BF17CDB64.key), SHA-256 `68d326ae069adfcddb987278d20b347904bc9a985c196d8548ebf6d8b2666125`. The v3.0.0 repository indexes pass signature verification, but apk-tools 3.0.5 reports zero packages for both `v3.23` and `any-version`. The standalone APK has no embedded signature. Do not disable repository verification. For a manual download, check `autosecure-3.0.0-r0.apk` against the signed checksum file below before following the [local APK instructions](../README.md#install-autosecure-package).
+## Alpine Linux
+
+For x86_64 and aarch64, run this as root with the standard Alpine repositories enabled. This installs Autosecure and its dependencies. It does not apply firewall rules, change `/etc/apk/repositories` or add a permanent signing key.
+
+```sh
+(
+set -eu
+repo=https://generic.cloudsmith.io/vincentkoc/autosecure/alpine/3.0.0-r1
+keys=$(mktemp -d)
+trap 'rm -rf "$keys"' EXIT
+cp /etc/apk/keys/*.pub "$keys/"
+key=autosecure-3.0.0-r1.rsa.pub
+wget -qO "$keys/$key" "$repo/$key"
+echo "b8515983363c79a9882f7c6af784ed27bf6c22b83b42ed0590ab0c06d4ee57fb  $keys/$key" | sha256sum -c -
+apk --keys-dir "$keys" --no-cache -X "$repo" add autosecure=3.0.0-r1
+autosecure --version
+)
+```
+
+The signing key is pinned to this revision. To upgrade, use the instructions and key for the new revision. The signed `noarch` APK is built from the original v3.0.0 source, with the CLI version set to `3.0.0`. Cloudsmith Generic serves the files exactly as Alpine produced them. The older Cloudsmith-generated Alpine index did not expose `r0` to `apk`, even though its signature was valid.
 
 ## FreeBSD and other source downloads
 
@@ -62,13 +81,41 @@ tag=v3.0.0
 gh release download "$tag" --repo vincentkoc/autosecure --dir dist
 python3 scripts/publish-cloudsmith.py "$tag" dist deb
 python3 scripts/publish-cloudsmith.py "$tag" dist rpm
-python3 scripts/publish-cloudsmith.py "$tag" dist alpine
 python3 scripts/publish-cloudsmith.py "$tag" dist raw
 python3 scripts/publish-cloudsmith.py "$tag" dist nix
 ```
 
-These commands verify the manifest and payloads, then print the upload plan. `nix` also builds and exports the exact NAR locally. Append `--publish` to **one** command to publish that channel and check the public result. Hold Alpine until the repository serves a selectable package and the native check passes. Nix requires `CLOUDSMITH_NIX_PUBLIC_KEY` to verify the returned signature. The script uploads the application only. Cloudsmith returns `closure incomplete` until it also holds every runtime reference, even if users have another substituter. Before publishing a new Nix build, review `nix-store -qR "$path"` for that build, verify upstream dependencies with `nix store verify --sigs-needed 1`, and [copy missing runtime references](https://docs.cloudsmith.com/formats/nix-repository) first. Do not mirror the build environment. If the application is already uploaded, finish the missing references and run the remote verification command above instead of re-uploading. Raw uses versioned paths and publishes the release checksum file last. Never enable Raw without checking the workspace entitlement.
+These commands verify the manifest and payloads, then print the upload plan. `nix` also builds and exports the exact NAR locally. Append `--publish` to **one** command to publish that channel and check the public result. Nix requires `CLOUDSMITH_NIX_PUBLIC_KEY` to verify the returned signature. The script uploads the application only. Cloudsmith returns `closure incomplete` until it also holds every runtime reference, even if users have another substituter. Before publishing a new Nix build, review `nix-store -qR "$path"` for that build, verify upstream dependencies with `nix store verify --sigs-needed 1`, and [copy missing runtime references](https://docs.cloudsmith.com/formats/nix-repository) first. Do not mirror the build environment. If the application is already uploaded, finish the missing references and run the remote verification command above instead of re-uploading. Raw uses versioned paths and publishes the release checksum file last. Never enable Raw without checking the workspace entitlement.
 
 The v3.0.0 bootstrap pins the digest of the [already verified manifest](https://github.com/vincentkoc/autosecure/commit/03263d69cde77763c300f9bd5e6384195926cb74); no rebuild or replacement of released files is needed. Later releases require Cosign and a certificate for the exact tag's release workflow. The active release workflow can also verify its own manual `master` run. The release job publishes DEB and RPM when configured, plus stable Raw downloads if `CLOUDSMITH_RAW=true`. Alpine and Nix are separate publisher runs. If Actions is unavailable, the same script works with local Cloudsmith authentication.
 
 The script waits for synchronization and refuses overwrite. If an upload or verification fails, check the printed package ID and registry state before doing anything else. A nonzero exit does not undo earlier uploads. For a partial APT run, set `CLOUDSMITH_APT_TARGETS` to just the missing distribution, e.g. `debian/trixie`. Do not rotate signing keys to resolve a verification failure.
+
+### Build and publish an Alpine revision
+
+Use the authenticated source tarball from the release, not the legacy `r0` APK. Verify the release first using the dry run above. In a disposable Alpine 3.25 build root with `abuild`, `openssl`, `fakeroot` and `bash`, use a fresh output directory and a private temporary filesystem for `TMPDIR`:
+
+```sh
+sh scripts/build-alpine.sh 3.0.0 1 dist/autosecure-v3.0.0.tar.gz out
+```
+
+The builder uses one temporary RSA key per revision, signs both files, verifies them and exports only the public key, APK and index. Preserve the public bundle. Never rebuild into a published path. Increment the revision for packaging changes. From the publishing host, review the public key digest and verify the exported files before uploading the indexes last:
+
+```sh
+set -eu
+cd out
+rev=3.0.0-r1
+prefix=alpine/$rev
+name=autosecure-$rev
+sha256sum "$name.rsa.pub"
+push() {
+  cloudsmith push generic vincentkoc/autosecure "$1" --filepath "$prefix/$2" --no-republish
+}
+push "$name.rsa.pub" "$name.rsa.pub"
+push "$name.apk" "noarch/$name.apk"
+for arch in x86_64 aarch64; do
+  push APKINDEX.tar.gz "$arch/APKINDEX.tar.gz"
+done
+```
+
+Use the new digest in the install block and run `AUTOSECURE_ALPINE_TEST=1 sh tests/test_alpine.sh` from the checkout in a fresh Alpine root before announcing it. Do not use `push alpine` for this layout: Alpine fetches the index under the CPU architecture and the package under `noarch`.
