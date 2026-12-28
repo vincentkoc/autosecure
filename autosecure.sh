@@ -20,23 +20,62 @@ DRY_RUN=0 QUIET=0 DRY_RUN_OUTPUT='' work='' lock='' pending=''
 
 die() { printf 'autosecure: %s\n' "$*" >&2; exit 1; }
 notice() {
-    if (( ! QUIET )); then printf '%s\n' "$*" >&2; fi
+    local stamp line
+    stamp=$(date '+%Y-%m-%d %H:%M:%S')
+    line="$stamp: $*"
+    if (( ! QUIET )); then
+        if [[ -t 2 && ${TERM:-dumb} != dumb && -z ${NO_COLOR+x} ]]; then
+            printf '\033[36m%s\033[0m: %s\n' "$stamp" "$*" >&2
+        else
+            printf '%s\n' "$line" >&2
+        fi
+    fi
     if (( ! DRY_RUN && EUID == 0 )); then
-        printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >> /var/log/autosecure.log
+        printf '%s\n' "$line" >> /var/log/autosecure.log
     fi
 }
-_print_help() {
-    cat <<'HELP'
-Usage: autosecure [-q] [-n | --dry-run] [-o | --dry-run-output FILE]
-  -q  Quiet refresh (errors still go to stderr)
-  -n  Preview without changing the firewall or cache
-  -o  Save a preview to FILE (implies -n)
-  -h, --help     Show this message
-  -V, --version  Show version
-AUTOSECURE_FIREWALL_BACKEND: auto, nft, iptables, firewalld, ufw, pf, csf, ipfw
-See autosecure(8) for feed and firewall options.
-HELP
+_print_banner() {
+    cat <<'EOF'
+ ▀▀█▄ ██ ██ ▀██▀▀ ▄███▄ ▄█▀▀▀ ▄█▀█▄ ▄████ ██ ██ ████▄ ▄█▀█▄
+▄█▀██ ██ ██  ██   ██ ██ ▀███▄ ██▄█▀ ██    ██ ██ ██ ▀▀ ██▄█▀
+▀█▄██ ▀██▀█  ██   ▀███▀ ▄▄▄█▀ ▀█▄▄▄ ▀████ ▀██▀█ ██    ▀█▄▄▄
+EOF
 }
+
+_print_startup_header() {
+    _print_banner
+    printf '🔑 autosecure - made with love by Vincent Koc\n'
+    printf '\n'
+}
+
+_print_help() {
+    _print_startup_header
+    cat <<'EOF'
+Usage: autosecure.sh [options]
+
+Options:
+  -q              Quiet mode (cron-friendly).
+  -n, --dry-run   Generate rules preview only; do not apply firewall changes.
+  -o, --dry-run-output <file>
+                  Write preview to this file (implies --dry-run).
+  -h, --help      Show this help message and exit.
+  -V, --version   Show version and exit.
+
+Environment:
+  AUTOSECURE_FIREWALL_BACKEND=auto|iptables|firewalld|ufw|nft|pf|csf|ipfw
+  AUTOSECURE_RULE_POSITION=append|top
+  AUTOSECURE_XTABLES_WAIT=<seconds>
+  AUTOSECURE_IPV6_ENABLE=0|1
+  AUTOSECURE_IPSET_ENABLE=0|1
+  AUTOSECURE_EXTRA_FEEDS=<url1,url2,...>
+  AUTOSECURE_EGF=0|1
+  AUTOSECURE_CSF_DENY_FILE=<path>
+  AUTOSECURE_IPFW_TABLE=<name>
+  AUTOSECURE_IPFW_RULE_NUM=<number>
+  NFT_TABLE=<name>
+EOF
+}
+
 _validate_settings() {
     case $FIREWALL_BACKEND in
         auto|iptables|nft|pf|csf|ipfw|firewalld|ufw) ;;
@@ -71,7 +110,7 @@ choose_backend() {
 # Parse in one pass per file, not one process per address. Only literal addresses
 # can reach a firewall command. Never accept a feed's default route.
 parse_addresses() {
-    awk -v kind="$1" '
+    awk -v kind="$1" -v stats="${3:-}" '
     function valid(s,    a,n,p,i,v6,c,parts,rest) {
         n=split(s,a,"/"); if(n>2 || n<1) return 0
         p=a[1]; v6=index(p,":")>0
@@ -90,12 +129,20 @@ parse_addresses() {
         }
         return c ? v6<8 : v6==8
     }
-    { sub(/\r$/,""); item=$1; if(kind=="range") item=item "/" $3
-      if(valid(item) && !seen[item]++) print item }
+    { sub(/\r$/,"") }
+    !NF || $1 ~ /^[#;]/ {next}
+    {
+        item=$1; if(kind=="range") item=item "/" $3
+        parsed++
+        if(valid(item)) { good++; if(!seen[item]++) print item }
+    }
+    END {
+        if(stats!="") printf "parsed=%d, valid=%d, invalid=%d\n", parsed,good,parsed-good > stats
+    }
     ' "$2"
 }
-_parse_static_blocklist_file() { parse_addresses plain "$1"; }
-_parse_dshield_file() { parse_addresses range "$1"; }
+_parse_static_blocklist_file() { parse_addresses plain "$@"; }
+_parse_dshield_file() { parse_addresses range "$@"; }
 _parse_extra_feeds() { printf '%s\n' "$AUTOSECURE_EXTRA_FEEDS" | tr ',' '\n' | awk 'NF {print $1}'; }
 feed_sources() {
     cat <<'FEEDS'
@@ -118,19 +165,29 @@ fetch_feed() {
     fi
 }
 collect() {
-    local src i=0
+    local src i=0 label collected unique
     feed_sources > "$work/sources"
+    notice "Feed sources configured: $(awk 'END {print NR}' "$work/sources")"
     : > "$work/raw"
     while IFS= read -r src; do
         i=$((i+1))
         [[ $src == https://* ]] || die "feed $i must use HTTPS"
-        if ! fetch_feed "$src" "$work/download"; then notice "feed $i unavailable"; continue; fi
+        # Custom feed paths or query strings may be private. Only display built-ins.
+        label='custom feed'
+        if (( i <= 8 )); then label=${src#https://}; label=${label#www.}; fi
+        notice "[$i] Downloading $label"
+        if ! fetch_feed "$src" "$work/download"; then notice "[$i] Download failed. Skipping this source."; continue; fi
+        notice "[$i] Parsing hosts in $label..."
         case $src in
-            https://feeds.dshield.org/block.txt) _parse_dshield_file "$work/download" ;;
-            *) _parse_static_blocklist_file "$work/download" ;;
+            https://feeds.dshield.org/block.txt) _parse_dshield_file "$work/download" "$work/stats" ;;
+            *) _parse_static_blocklist_file "$work/download" "$work/stats" ;;
         esac >> "$work/raw"
+        notice "[$i] Stats: $(<"$work/stats")"
     done < "$work/sources"
     sort -u "$work/raw" > "$work/fresh"
+    collected=$(awk 'END {print NR}' "$work/raw")
+    unique=$(awk 'END {print NR}' "$work/fresh")
+    notice "Feed summary: collected=$collected, unique=$unique, deduped=$((collected - unique))"
     if [[ -s $work/fresh ]]; then
         filter_family "$work/fresh" > "$work/list"
     else
@@ -624,13 +681,22 @@ refresh() {
         *) die 'no firewall selected' ;;
     esac
 }
+entry_counts() {
+    awk '/:/ {v6++} END {print NR, NR-v6, v6+0}' "$1"
+}
 preview() {
-    local dest=$DRY_RUN_OUTPUT
+    local dest=$DRY_RUN_OUTPUT total v4 v6
+    read -r total v4 v6 < <(entry_counts "$1")
     if [[ -z $dest ]]; then dest=$(mktemp "${TMPDIR:-/tmp}/autosecure-preview.XXXXXXXX"); fi
     {
-        printf '# AUTOSECURE DRY RUN — %s\n' "$FIREWALL_BACKEND"
+        printf 'AUTOSECURE DRY RUN\ngenerated_at: %s\nbackend: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$FIREWALL_BACKEND"
+        printf 'entries_total: %s\nentries_v4: %s\nentries_v6: %s\n' "$total" "$v4" "$v6"
+        printf 'rule_position: %s\nipv6_enable: %s\nipset_enable: %s\negf: %s\n\n' "$RULE_POSITION" "$IPV6_ENABLE" "$IPSET_ENABLE" "$EGF"
         refresh "$1"
     } > "$dest"
+    notice "Dry-run report written to $dest"
+    notice 'No firewall changes were applied.'
+    notice "Completed using backend: $FIREWALL_BACKEND (dry-run)."
     printf '%s\n' "$dest"
 }
 cleanup() {
@@ -656,6 +722,8 @@ run() {
     if (( ! DRY_RUN && EUID != 0 )); then die 'use root for apply or --dry-run for preview'; fi
     command -v curl >/dev/null || command -v wget >/dev/null || die 'install curl or wget'
     choose_backend
+    if (( ! QUIET )) && [[ -t 2 ]]; then _print_startup_header >&2; fi
+    notice "Firewall backend: $FIREWALL_BACKEND"
     trap cleanup EXIT
     trap 'exit 1' HUP INT TERM
     if (( ! DRY_RUN )); then
@@ -666,12 +734,15 @@ run() {
     work=$(mktemp -d "${TMPDIR:-/tmp}/autosecure.XXXXXXXX")
     collect
     if (( DRY_RUN )); then preview "$work/list"; return; fi
-    refresh "$work/list"
+    if (( QUIET )); then refresh "$work/list" >/dev/null; else refresh "$work/list"; fi
     if [[ -s $work/fresh ]]; then
         pending=$(mktemp "$STATE_DIR/cache.XXXXXXXX")
         cp "$work/fresh" "$pending"
         mv -f "$pending" "$STATE_DIR/blocked_ips.txt"; pending=''
     fi
-    notice "refreshed $FIREWALL_BACKEND: $(wc -l < "$work/list") entries"
+    local total v4 v6
+    read -r total v4 v6 < <(entry_counts "$work/list")
+    notice "[$FIREWALL_BACKEND] Applied feed (entries: total=$total, ipv4=$v4, ipv6=$v6)."
+    notice "Completed using backend: $FIREWALL_BACKEND."
 }
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then run "$@"; fi
