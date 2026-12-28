@@ -383,7 +383,7 @@ The replacement runtime and project-owned material in this revision use the [MIT
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). `make test` uses mocks. `make validate` also runs ShellCheck and checks network feeds. CI runs the kernel test only in a disposable network namespace.
+See [CONTRIBUTING.md](CONTRIBUTING.md). `make test` uses mocks. `make validate` also runs ShellCheck and checks network feeds. [Real firewall tests](docs/manual-tests.md) are manual only. Use a fresh Linux network namespace or a disposable BSD or macOS VM, never a host firewall.
 
 ---
 
