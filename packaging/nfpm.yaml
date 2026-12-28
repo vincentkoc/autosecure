@@ -26,6 +26,7 @@ depends:
   - curl
   - jq
   - iptables
+  - python3
 overrides:
   apk:
     depends:
@@ -35,3 +36,4 @@ overrides:
       - jq
       - gawk
       - nftables
+      - python3

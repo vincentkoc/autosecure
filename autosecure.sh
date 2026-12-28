@@ -76,6 +76,7 @@ Environment:
   AUTOSECURE_IPV6_ENABLE=0|1
   AUTOSECURE_IPSET_ENABLE=0|1
   AUTOSECURE_OPTIONAL_FEEDS=ssh,web,cins,dshield,binarydefense
+  AUTOSECURE_EXCEPTIONS_FILE=/etc/autosecure/exceptions
   AUTOSECURE_CACHE_HOURS=48 (1-168)
   AUTOSECURE_EXTRA_FEEDS=<url1,url2,...>
   AUTOSECURE_EGF=0|1
@@ -216,6 +217,118 @@ parse_source() {
     if [[ $name != custom ]]; then grep -Eq ' invalid=0$' "$work/stats" || return 1; fi
 }
 
+# Validate each source before staging. Subtract exceptions only after
+# grouping by direction and service, never by adding global accept rules.
+networks() {
+    python3 -I - "$@" <<'PYTHON'
+import ipaddress as ip
+import sys
+from pathlib import Path
+
+
+def read(path, exceptions=False):
+    groups = {4: [], 6: []}
+    with path.open(encoding='utf-8') as lines:
+        for i, line in enumerate(lines, 1):
+            text = line.partition('#')[0].strip() if exceptions else line.strip()
+            if not text:
+                continue
+            try:
+                if '%' in text:
+                    raise ValueError
+                net = ip.ip_network(text, strict=exceptions)
+                if net.prefixlen == 0:
+                    raise ValueError
+            except ValueError:
+                raise ValueError(f'invalid network on line {i}') from None
+            groups[net.version].append(net)
+    return {v: list(ip.collapse_addresses(group)) for v, group in groups.items()}
+
+
+def check(groups, old):
+    for v, nets in groups.items():
+        span = sum(n.num_addresses for n in nets)
+        if span > (1 << (26 if v == 4 else 112)):
+            raise ValueError(f'excessive IPv{v} coverage')
+        if any(n.prefixlen < (10 if v == 4 else 20) for n in nets):
+            raise ValueError(f'overly broad IPv{v} network')
+        if old is not None:
+            prev = sum(n.num_addresses for n in old[v])
+            if span > 8 * max(prev, 256) or (prev >= 256 and prev > 8 * span):
+                raise ValueError(f'unexpected IPv{v} coverage change')
+
+
+def subtract(nets, exclusions):
+    # Walk the two sorted, disjoint lists once. One exception can span many nets.
+    index = 0
+    for net in nets:
+        start, end = int(net.network_address), int(net.broadcast_address)
+        address = type(net.network_address)
+        while index < len(exclusions):
+            exc = exclusions[index]
+            left, right = int(exc.network_address), int(exc.broadcast_address)
+            if left > end:
+                break
+            if left > start:
+                yield from ip.summarize_address_range(address(start), address(left - 1))
+            start = max(start, right + 1)
+            if right >= end:
+                break
+            index += 1
+        if start <= end:
+            yield from ip.summarize_address_range(address(start), address(end))
+
+
+def write(path, groups, exceptions):
+    with path.open('w', encoding='ascii') as out:
+        for v, nets in groups.items():
+            for net in subtract(nets, exceptions[v]):
+                if not net.prefixlen:
+                    raise ValueError('refusing a default route')
+                print(net.network_address if net.num_addresses == 1 else net, file=out)
+
+
+mode, directory, *args = sys.argv[1:]
+root = Path(directory)
+try:
+    if mode == 'check':
+        old = read(root / 'baseline' / 'parsed') if args else None
+        check(read(root / 'parsed'), old)
+    elif mode == 'zones':
+        # Direct adapter previews can also supply uncompiled lists.
+        for name, source in zip(('canonical', 'egress'), args):
+            write(root / name, read(Path(source)), {4: [], 6: []})
+    elif mode == 'compile':
+        excluded = read(root / 'exceptions', exceptions=True)
+        for name in ('list', 'outbound', 'ssh', 'web'):
+            write(root / name, read(root / name), excluded)
+    else:
+        raise RuntimeError('unknown network operation')
+except ValueError as error:
+    print(f'autosecure: {error}', file=sys.stderr)
+    sys.exit(2)
+PYTHON
+}
+
+check_coverage() {
+    local result=0
+    networks check "$work" "$@" 2> "$work/coverage-error" || result=$?
+    case $result in
+        0) return 0 ;;
+        2) notice "Rejected $label: $(<"$work/coverage-error")"; return 1 ;;
+        *) die 'cannot check network coverage' ;;
+    esac
+}
+
+load_exceptions() {
+    local path=${AUTOSECURE_EXCEPTIONS_FILE-/etc/autosecure/exceptions}
+    : > "$work/exceptions"
+    if [[ -n ${AUTOSECURE_EXCEPTIONS_FILE+x} || -e $path || -L $path ]]; then
+        [[ -f $path && -r $path && ! -L $path ]] || die 'expected a readable regular exceptions file'
+        cat < "$path" > "$work/exceptions" || die 'cannot read exceptions'
+    fi
+}
+
 cached_source() {
     local file=$1 name=$2 saved
     [[ -f $file && ! -L $file ]] || return 1
@@ -228,10 +341,12 @@ cached_source() {
 
 collect() {
     local src name key digest i=0 label collected unique now group
+    local baseline
+    load_exceptions
     now=$(date +%s)
     feed_sources > "$work/sources"
     notice "Feed sources configured: $(awk 'END {print NR}' "$work/sources")"
-    mkdir -p "$work/staged"
+    mkdir -p "$work/staged" "$work/baseline"
     for group in raw both ssh web cins; do : > "$work/$group"; done
     while read -r name src; do
         if [[ -z $src ]]; then src=$name; name=custom; fi
@@ -247,12 +362,17 @@ collect() {
             key=custom-$digest
         fi
         notice "[$i] Downloading $label"
-        if fetch_feed "$src" "$work/download" 2> "$work/fetch-error" && parse_source "$name" "$work/download"; then
+        baseline=''
+        if work=$work/baseline cached_source "$STATE_DIR/feeds/$key" "$name"; then
+            baseline=compare
+        fi
+        if fetch_feed "$src" "$work/download" 2> "$work/fetch-error" &&
+            parse_source "$name" "$work/download" && check_coverage ${baseline:+compare}; then
             if (( ! DRY_RUN )); then
                 # Keep original metadata, including the DROP date and copyright.
                 { printf '%s\n' "$now"; cat "$work/download"; } > "$work/staged/$key"
             fi
-        elif cached_source "$STATE_DIR/feeds/$key" "$name"; then
+        elif [[ -n $baseline ]] && cached_source "$STATE_DIR/feeds/$key" "$name" && check_coverage; then
             notice "[$i] Download failed or invalid. Using unexpired cache for $label."
         else
             notice "[$i] Unavailable or invalid, no usable cache. Skipping $label."
@@ -286,6 +406,7 @@ collect() {
         if (( EGF )) && [[ ! -s $work/outbound ]]; then die 'no usable DROP data for CSF; firewall unchanged'; fi
         cp "$work/outbound" "$work/list"
     fi
+    networks compile "$work" || die 'cannot prepare networks; firewall unchanged'
     if [[ -s $work/cins ]]; then notice "CINS report only: $(awk 'END {print NR}' "$work/cins") entries; no CINS rules"; fi
 }
 
@@ -563,24 +684,6 @@ _xt_family() {
 xt_sync() {
     _xt_family "$1" 4 "${2-$1}"
     if [[ $IPV6_ENABLE == 1 ]]; then _xt_family "$1" 6 "${2-$1}"; fi
-}
-
-# firewalld rejects overlapping networks. Both zone backends use Python's
-# standard library for canonical membership (including IPv6 and host masks).
-canonical_networks() {
-    python3 - "$1" <<'PYTHON'
-import ipaddress as ip, sys
-families = {4: [], 6: []}
-with open(sys.argv[1], encoding="ascii") as feed:
-    for line in feed:
-        net = ip.ip_network(line.strip(), strict=False)
-        families[net.version].append(net)
-for group in families.values():
-    for net in ip.collapse_addresses(group):
-        if net.prefixlen == 0:
-            sys.exit("refusing a default route")
-        print(net.network_address if net.num_addresses == 1 else net)
-PYTHON
 }
 
 # shellcheck disable=SC2154 # work is the caller-provided private scratch directory.
@@ -910,8 +1013,7 @@ refresh() {
         nft) nft_sync "$@" ;;
         iptables) xt_sync "$@" ;;
         firewalld|ufw)
-            canonical_networks "$1" > "$work/canonical"
-            canonical_networks "${2:-$1}" > "$work/egress"
+            networks zones "$work" "$1" "${2:-$1}"
             if [[ $FIREWALL_BACKEND == ufw ]]; then ufw_sync "$work/canonical" "$work/egress"; else zone_sync "$work/canonical" "$work/egress"; fi ;;
         pf) pf_sync "$@" ;;
         ipfw) ipfw_sync "$@" ;;
@@ -964,6 +1066,7 @@ run() {
     _validate_settings
     if (( ! DRY_RUN && EUID != 0 )); then die 'use root for apply or --dry-run for preview'; fi
     command -v curl >/dev/null || command -v wget >/dev/null || die 'install curl or wget'
+    command -v python3 >/dev/null || die 'install Python 3 for network processing'
     command -v jq >/dev/null || die 'install jq for Spamhaus DROP JSON'
     choose_backend
     if (( ! QUIET )) && [[ -t 2 ]]; then _print_startup_header >&2; fi

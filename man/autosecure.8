@@ -83,6 +83,12 @@ or
 Default:
 .BR 0 .
 .TP
+.B AUTOSECURE_EXCEPTIONS_FILE
+Optional IP or CIDR per line, with # comments. Defaults to /etc/autosecure/exceptions
+when present. An explicitly selected file must exist. Exceptions are subtracted
+from managed lists only, never installed as accept rules. Overly broad networks
+and abrupt coverage changes fall back to the unexpired per-source cache.
+.TP
 .B AUTOSECURE_EXTRA_FEEDS
 Comma-separated additional inbound HTTPS feed URLs.
 .TP
@@ -136,7 +142,7 @@ Retire legacy ipfw outbound rules referencing the inbound table. The nft backend
 of four base sets and any optional service sets in a single transaction, never the entire table.
 Existing legacy bad_ipv4 and bad_ipv6 sets require operator review.
 Use NFT_TABLE to stage a separate table, then retain that name in cron.
-Firewalld and UFW require Python 3. Initial firewalld activation may need
+All backends require Python 3. Initial firewalld activation may need
 a controlled reload and rerun. See the README for exact ownership boundaries.
 .SH EXIT STATUS
 .TP
