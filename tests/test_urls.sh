@@ -6,24 +6,12 @@ if [ "${AUTOSECURE_SKIP_NETWORK_TESTS:-0}" = "1" ]; then
   exit 0
 fi
 
-URLS=(
-  "https://www.spamhaus.org/drop/drop.txt"
-  "https://www.spamhaus.org/drop/dropv6.txt"
-  "https://feeds.dshield.org/block.txt"
-  "https://rules.emergingthreats.net/blockrules/compromised-ips.txt"
-  "https://lists.blocklist.de/lists/strongips.txt"
-  "https://www.binarydefense.com/banlist.txt"
-  "https://blocklist.greensnow.co/greensnow.txt"
-  "https://raw.githubusercontent.com/stamparm/ipsum/master/levels/5.txt"
-  # Disabled: Spamhaus EDROP has been merged into drop.txt (empty file).
-  # "https://www.spamhaus.org/drop/edrop.txt"
-  # Disabled: Feodo Tracker IP blocklist is frozen (last updated 2026-03-04).
-  # "https://feodotracker.abuse.ch/downloads/ipblocklist.txt"
-  # Disabled: AlienVault reputation.data is frozen (last modified 2021-11-12).
-  # "https://reputation.alienvault.com/reputation.data"
-  # Disabled: ZeusTracker endpoint is no longer available.
-  # "https://zeustracker.abuse.ch/blocklist.php?download=ipblocklist"
-)
+# Exercise the actual registry so optional and retired sources cannot drift.
+cd "$(dirname "$0")/.."
+source ./autosecure.sh
+AUTOSECURE_EXTRA_FEEDS=''
+OPTIONAL_FEEDS=ssh,web,cins,dshield,binarydefense
+sources=$(feed_sources)
 
 get_http_code() {
   local url="$1"
@@ -45,20 +33,20 @@ get_http_code() {
     fi
 
     # transient network failures are common in CI; retry a few times
-    echo "Attempt ${attempt}/3 for ${url} returned ${code:-000}, retrying..."
+    echo "Attempt ${attempt}/3 for ${url} returned ${code:-000}, retrying..." >&2
     sleep 2
   done
 
   echo "${code:-000}"
 }
 
-for url in "${URLS[@]}"; do
+while read -r _ url; do
   code="$(get_http_code "$url")"
   if [ "$code" != "200" ]; then
     printf "FAIL: %s returned HTTP %s\n" "$url" "$code"
     exit 1
   fi
   printf "PASS: %s returned HTTP 200\n" "$url"
-done
+done <<< "$sources"
 
 printf "All URL checks passed.\n"

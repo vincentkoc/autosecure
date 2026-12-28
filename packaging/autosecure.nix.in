@@ -1,4 +1,4 @@
-{ lib, stdenvNoCC, fetchurl, makeWrapper, bash, coreutils, curl, diffutils, gawk, gnugrep, nftables }:
+{ lib, stdenvNoCC, fetchurl, makeWrapper, bash, coreutils, curl, diffutils, gawk, gnugrep, jq, nftables }:
 
 stdenvNoCC.mkDerivation rec {
   pname = "autosecure";
@@ -18,7 +18,7 @@ stdenvNoCC.mkDerivation rec {
     patchShebangs "$out/bin/autosecure"
     wrapProgram "$out/bin/autosecure" \
       --set AUTOSECURE_VERSION "${version}" \
-      --prefix PATH : "${lib.makeBinPath [ coreutils curl diffutils gawk gnugrep nftables ]}:${nftables}/sbin"
+      --prefix PATH : "${lib.makeBinPath [ coreutils curl diffutils gawk gnugrep jq nftables ]}:${nftables}/sbin"
     runHook postInstall
   '';
   doInstallCheck = true;

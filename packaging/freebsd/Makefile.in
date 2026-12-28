@@ -12,7 +12,8 @@ LICENSE=	MIT
 LICENSE_FILE=	${WRKSRC}/LICENSE.md
 
 RUN_DEPENDS=	bash:shells/bash \
-		curl:ftp/curl
+		curl:ftp/curl \
+		jq:textproc/jq
 
 USES=		shebangfix
 SHEBANG_FILES=	autosecure.sh

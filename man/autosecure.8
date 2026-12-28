@@ -16,7 +16,9 @@ blocking rules to one backend:
 .BR csf ,
 or
 .BR ipfw .
-It supports cached fallback behavior when fresh downloads fail.
+Spamhaus DROP uses JSON and requires jq. Only DROP is filtered outbound.
+Other default feeds are inbound only. Plain CSF denies support DROP only;
+disabling outbound filtering clears the managed CSF block.
 .SH OPTIONS
 .TP
 .B \-q
@@ -82,7 +84,16 @@ Default:
 .BR 0 .
 .TP
 .B AUTOSECURE_EXTRA_FEEDS
-Comma-separated additional HTTPS feed URLs to append.
+Comma-separated additional inbound HTTPS feed URLs.
+.TP
+.B AUTOSECURE_OPTIONAL_FEEDS
+Comma-separated list, empty by default. ssh and web require nftables and
+match local inbound TCP port 22 and ports 80/443 respectively. cins is
+report only. dshield and binarydefense are inbound; check their terms.
+.TP
+.B AUTOSECURE_CACHE_HOURS
+Maximum age of each fallback download, 1 to 168 hours (default 48).
+A failed source uses its own validated cache, not the combined list.
 .TP
 .B AUTOSECURE_EGF
 Enable outbound filtering:
@@ -109,7 +120,10 @@ Default:
 .SH FILES
 .TP
 .B /var/lib/autosecure/blocked_ips.txt
-Cached blocklist fallback file.
+Snapshot of the general inbound list. Not used to apply rules.
+.TP
+.B /var/lib/autosecure/feeds/
+Per-source caches with original download timestamps.
 .TP
 .B /var/log/autosecure.log
 Apply log, including quiet runs.
@@ -117,8 +131,9 @@ Apply log, including quiet runs.
 .B /var/lib/autosecure
 Persistent feed cache, ownership files and refresh lock. Preserve across runs.
 .SH MIGRATION
-Use a dedicated PF anchor or ipfw table. The nft backend replaces the contents
-of four named feed sets in a single transaction, never the entire table.
+Reserve a dedicated PF anchor or ipfw table and its _out companion.
+Retire legacy ipfw outbound rules referencing the inbound table. The nft backend replaces the contents
+of four base sets and any optional service sets in a single transaction, never the entire table.
 Existing legacy bad_ipv4 and bad_ipv6 sets require operator review.
 Use NFT_TABLE to stage a separate table, then retain that name in cron.
 Firewalld and UFW require Python 3. Initial firewalld activation may need
