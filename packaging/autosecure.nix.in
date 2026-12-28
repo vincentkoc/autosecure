@@ -1,0 +1,35 @@
+{ lib, stdenvNoCC, fetchurl, makeWrapper, bash, coreutils, curl, diffutils, gawk, gnugrep, nftables }:
+
+stdenvNoCC.mkDerivation rec {
+  pname = "autosecure";
+  version = "@VERSION@";
+  src = fetchurl {
+    url = "https://github.com/vincentkoc/autosecure/releases/download/v${version}/autosecure-v${version}.tar.gz";
+    sha256 = "@SHA256@";
+  };
+  nativeBuildInputs = [ makeWrapper ];
+  buildInputs = [ bash ];
+  dontBuild = true;
+  installPhase = ''
+    runHook preInstall
+    install -Dm755 autosecure.sh "$out/bin/autosecure"
+    install -Dm644 man/autosecure.8 "$out/share/man/man8/autosecure.8"
+    install -Dm644 -t "$out/share/doc/autosecure" README.md LICENSE.md
+    patchShebangs "$out/bin/autosecure"
+    wrapProgram "$out/bin/autosecure" \
+      --set AUTOSECURE_VERSION "${version}" \
+      --prefix PATH : "${lib.makeBinPath [ coreutils curl diffutils gawk gnugrep nftables ]}:${nftables}/sbin"
+    runHook postInstall
+  '';
+  doInstallCheck = true;
+  installCheckPhase = ''
+    "$out/bin/autosecure" --version | grep -Fx 'autosecure ${version}'
+  '';
+  meta = {
+    description = "Download IP blocklists and apply them to your local firewall";
+    homepage = "https://github.com/vincentkoc/autosecure";
+    license = lib.licenses.mit;
+    platforms = lib.platforms.linux;
+    mainProgram = "autosecure";
+  };
+}

@@ -1,0 +1,3 @@
+Autosecure downloads and validates threat feeds, then refreshes its own
+firewall blocklists. On FreeBSD, choose ipfw or configure a pf anchor.
+Installing this port does not change your firewall or schedule updates.

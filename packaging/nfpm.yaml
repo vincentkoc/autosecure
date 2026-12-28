@@ -5,14 +5,14 @@ version: __VERSION__
 section: net
 priority: optional
 maintainer: Vincent Koc <vincentkoc@ieee.org>
-description: |
-  Autosecure downloads known bad-IP blocklists and applies blocking rules
-  to a selected local firewall.
+description: >-
+  Autosecure downloads blocklists of known malicious IP addresses and
+  applies blocking rules to your local firewall.
 license: MIT
 homepage: https://github.com/vincentkoc/autosecure
 contents:
   - src: ./autosecure.sh
-    dst: /usr/local/bin/autosecure
+    dst: __BINDIR__/autosecure
     file_info:
       mode: 0755
   - src: ./README.md
@@ -24,3 +24,11 @@ contents:
 depends:
   - bash
   - iptables
+overrides:
+  apk:
+    depends:
+      - bash
+      - ca-certificates
+      - curl
+      - gawk
+      - nftables
