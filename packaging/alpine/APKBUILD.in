@@ -1,0 +1,25 @@
+# Maintainer: Vincent Koc <vincentkoc@ieee.org>
+pkgname=autosecure
+pkgver=@VERSION@
+pkgrel=@REVISION@
+pkgdesc="Download IP blocklists and apply them to your local firewall"
+url="https://github.com/vincentkoc/autosecure"
+arch="noarch"
+license="MIT"
+depends="bash ca-certificates curl jq gawk nftables"
+options="!check !archcheck" # The signed package is tested in a clean Alpine root.
+source="$pkgname-v$pkgver.tar.gz"
+builddir="$srcdir/$pkgname-v$pkgver"
+
+package() {
+	install -Dm755 autosecure.sh "$pkgdir/usr/bin/autosecure"
+	sed -i "s/AUTOSECURE_VERSION:-dev/AUTOSECURE_VERSION:-$pkgver/" "$pkgdir/usr/bin/autosecure"
+	grep -Fq "AUTOSECURE_VERSION:-$pkgver" "$pkgdir/usr/bin/autosecure"
+	install -Dm644 LICENSE.md README.md -t "$pkgdir/usr/share/doc/autosecure"
+	install -Dm644 man/autosecure.8 "$pkgdir/usr/share/man/man8/autosecure.8"
+	gzip -n "$pkgdir/usr/share/man/man8/autosecure.8"
+}
+
+sha512sums="
+@SHA512@  autosecure-v@VERSION@.tar.gz
+"
