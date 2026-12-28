@@ -57,7 +57,7 @@ jobs:
         run: |
           bash -n autosecure.sh
           shellcheck autosecure.sh
-          bash tests/test_parsing.sh
+          make test
           bash tests/test_urls.sh
 
       - name: Build release artifacts
