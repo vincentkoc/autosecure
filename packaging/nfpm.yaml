@@ -4,11 +4,11 @@ platform: linux
 version: __VERSION__
 section: net
 priority: optional
-maintainer: Autosecure Contributors <noreply@github.com>
+maintainer: Vincent Koc <vincentkoc@ieee.org>
 description: |
   Autosecure downloads known bad-IP blocklists and applies blocking rules
-  to iptables.
-license: GPL-3.0
+  to a selected local firewall.
+license: MIT
 homepage: https://github.com/vincentkoc/autosecure
 contents:
   - src: ./autosecure.sh

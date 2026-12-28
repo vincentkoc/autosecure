@@ -61,46 +61,13 @@ crlf_expected=$'198.51.100.10\n203.0.113.20'
 assert_eq "$crlf_expected" "$crlf_got" "crlf and indented comment parsing"
 
 
-if _is_valid_ip_or_cidr "1.2.3.4"; then
-  printf 'PASS: ipv4 validation\n'
-else
-  printf 'FAIL: ipv4 validation\n'
-  exit 1
-fi
-
-if _is_valid_ip_or_cidr "2001:db8::1/64"; then
-  printf 'PASS: ipv6 validation\n'
-else
-  printf 'FAIL: ipv6 validation\n'
-  exit 1
-fi
-
-if _is_valid_ip_or_cidr "not-an-ip"; then
-  printf 'FAIL: invalid ip rejection\n'
-  exit 1
-else
-  printf 'PASS: invalid ip rejection\n'
-fi
-
-if _ip_matches_family v4 "1.2.3.4" && ! _ip_matches_family v4 "2001:db8::1"; then
-  printf 'PASS: family match v4\n'
-else
-  printf 'FAIL: family match v4\n'
-  exit 1
-fi
-
-if _ip_matches_family v6 "2001:db8::1" && ! _ip_matches_family v6 "1.2.3.4"; then
-  printf 'PASS: family match v6\n'
-else
-  printf 'FAIL: family match v6\n'
-  exit 1
-fi
-
-ipset_v4_name="$(_ipset_set_name v4)"
-assert_eq "AutosecureV4" "$ipset_v4_name" "ipset v4 name"
-
-ipset_v6_name="$(_ipset_set_name v6)"
-assert_eq "AutosecureV6" "$ipset_v6_name" "ipset v6 name"
+printf '%s\n' '1.2.3.4' '2001:db8::1/64' 'not-an-ip' '1234::abcd::1234' '1.2.3.4/33' \
+  '256.1.1.1' '::/0' '0.0.0.0/0' '::1/129' '0:0:0:0:0:0:0:0:1' '::1;' > "$tmpdir/check"
+assert_eq $'1.2.3.4\n2001:db8::1/64' "$(_parse_static_blocklist_file "$tmpdir/check")" 'literal addresses and CIDR bounds'
+IPV6_ENABLE=0
+assert_eq '1.2.3.4' "$(_parse_static_blocklist_file "$tmpdir/check" | filter_family -)" 'v4 only'
+IPV6_ENABLE=1
+assert_eq $'1.2.3.4\n2001:db8::1/64' "$(_parse_static_blocklist_file "$tmpdir/check" | filter_family -)" 'dual stack'
 
 AUTOSECURE_EXTRA_FEEDS="https://one.test/list.txt,https://two.test/list.txt"
 extra_feeds="$(_parse_extra_feeds)"
@@ -120,87 +87,29 @@ cat > "$tmpdir/dryrun_list.txt" <<'DATA'
 2001:db8::1/64
 DATA
 
-TMP_DIR="$tmpdir"
-DRY_RUN_OUTPUT="$tmpdir/dryrun_report.txt"
-FIREWALL_BACKEND="iptables"
-IPV6_ENABLE=1
-IPSET_ENABLE=0
-IPTABLES_BIN="iptables"
-IP6TABLES_BIN="ip6tables"
-IPSET_BIN="ipset"
-XTABLES_WAIT=5
-RULE_POSITION="append"
-EGF=1
-
-dryrun_report="$(_write_dry_run_report "$tmpdir/dryrun_list.txt")"
-assert_eq "$tmpdir/dryrun_report.txt" "$dryrun_report" "dry-run report path"
-
-if grep -q "AUTOSECURE DRY RUN" "$dryrun_report"; then
-  printf 'PASS: dry-run report header\n'
-else
-  printf 'FAIL: dry-run report header\n'
-  exit 1
-fi
-
-if grep -q "iptables -w 5 -A Autosecure -s 1.2.3.4 -j AutosecureAct" "$dryrun_report"; then
-  printf 'PASS: dry-run includes iptables rule preview\n'
-else
-  printf 'FAIL: dry-run includes iptables rule preview\n'
-  exit 1
-fi
-
-FIREWALL_BACKEND="firewalld"
-DRY_RUN_OUTPUT="$tmpdir/dryrun_firewalld.txt"
-_write_dry_run_report "$tmpdir/dryrun_list.txt" >/dev/null
-if grep -q "firewall-cmd --zone=public --add-rich-rule='rule family=ipv4 source address=1.2.3.4 reject' --permanent" "$DRY_RUN_OUTPUT"; then
-  printf 'PASS: dry-run includes firewalld rule preview\n'
-else
-  printf 'FAIL: dry-run includes firewalld rule preview\n'
-  exit 1
-fi
-
-FIREWALL_BACKEND="ufw"
-DRY_RUN_OUTPUT="$tmpdir/dryrun_ufw.txt"
-_write_dry_run_report "$tmpdir/dryrun_list.txt" >/dev/null
-if grep -q "ufw deny from 1.2.3.4 to any" "$DRY_RUN_OUTPUT"; then
-  printf 'PASS: dry-run includes ufw rule preview\n'
-else
-  printf 'FAIL: dry-run includes ufw rule preview\n'
-  exit 1
-fi
-
-FIREWALL_BACKEND="csf"
-CSF_BIN="csf"
-CSF_DENY_FILE="$tmpdir/csf.deny"
-DRY_RUN_OUTPUT="$tmpdir/dryrun_csf.txt"
-_write_dry_run_report "$tmpdir/dryrun_list.txt" >/dev/null
-if grep -q "1.2.3.4 # autosecure" "$DRY_RUN_OUTPUT" && grep -q "would run: csf -r" "$DRY_RUN_OUTPUT"; then
-  printf 'PASS: dry-run includes csf preview\n'
-else
-  printf 'FAIL: dry-run includes csf preview\n'
-  exit 1
-fi
-
-FIREWALL_BACKEND="ipfw"
-IPFW_BIN="ipfw"
-IPFW_TABLE="autosecure"
-IPFW_RULE_NUM="100"
-DRY_RUN_OUTPUT="$tmpdir/dryrun_ipfw.txt"
-_write_dry_run_report "$tmpdir/dryrun_list.txt" >/dev/null
-if grep -q "ipfw table autosecure add 1.2.3.4" "$DRY_RUN_OUTPUT" && grep -q "ipfw -q add 100 deny ip from table(autosecure) to any in" "$DRY_RUN_OUTPUT"; then
-  printf 'PASS: dry-run includes ipfw preview\n'
-else
-  printf 'FAIL: dry-run includes ipfw preview\n'
-  exit 1
-fi
-
-mock_csf_log="$tmpdir/mock_csf.log"
-cat > "$tmpdir/mock_csf" <<MOCK
-#!/usr/bin/env bash
-printf '%s\n' "\$*" >> "$mock_csf_log"
-MOCK
-chmod +x "$tmpdir/mock_csf"
-
+work=$tmpdir
+DRY_RUN=1
+check_preview() {
+    FIREWALL_BACKEND=$1
+    DRY_RUN_OUTPUT="$tmpdir/$1.preview"
+    assert_eq "$DRY_RUN_OUTPUT" "$(preview "$tmpdir/dryrun_list.txt")" "$1 preview path"
+    grep -Fq 'AUTOSECURE DRY RUN' "$DRY_RUN_OUTPUT"
+    shift
+    for rule in "$@"; do grep -Fq -- "$rule" "$DRY_RUN_OUTPUT" || { echo "missing: $rule"; exit 1; }; done
+}
+check_preview iptables 'iptables-restore --noflush -w 5' '-A Autosecure -s 1.2.3.4 -j AutosecureAct'
+IPSET_ENABLE=1
+check_preview iptables 'ipset swap' 'AutosecureV4 src' 'AutosecureV6 dst'
+check_preview firewalld '--zone=public' 'source ipset=' 'destination ipset='
+check_preview ufw 'ufw prepend deny in from 1.2.3.4' 'ufw prepend deny out to 2001:db8::/64'
+check_preview pf 'autosecure_bad_hosts' '1.2.3.4'
+check_preview csf '1.2.3.4 # autosecure' 'would run: csf -r'
+check_preview ipfw 'swap autosecure' 'add 1.2.3.4' 'ipfw -q add 100 deny ip from table(autosecure) to any in'
+check_preview nft 'as_src4' 'as_dst6' '2001:db8::1/64'
+DRY_RUN=0
+CSF_DENY_FILE=$tmpdir/csf.deny
+csf() { echo "$*" >> "$tmpdir/mock_csf.log"; }
+mock_csf_log=$tmpdir/mock_csf.log
 cat > "$tmpdir/csf.deny" <<'DATA'
 9.8.7.6 # manual user rule
 # BEGIN AUTOSECURE
@@ -209,10 +118,9 @@ cat > "$tmpdir/csf.deny" <<'DATA'
 DATA
 
 QUIET=1
-CSF_BIN="$tmpdir/mock_csf"
 CSF_DENY_FILE="$tmpdir/csf.deny"
 IPV6_ENABLE=1
-_apply_with_csf "$tmpdir/dryrun_list.txt"
+csf_sync "$tmpdir/dryrun_list.txt"
 
 if grep -q "^9.8.7.6 # manual user rule$" "$CSF_DENY_FILE" && \
    grep -q "^1.2.3.4 # autosecure$" "$CSF_DENY_FILE" && \
@@ -226,36 +134,29 @@ else
   exit 1
 fi
 
-mock_ipfw_log="$tmpdir/mock_ipfw.log"
-cat > "$tmpdir/mock_ipfw" <<MOCK
-#!/usr/bin/env bash
-printf '%s\n' "\$*" >> "$mock_ipfw_log"
-MOCK
-chmod +x "$tmpdir/mock_ipfw"
+echo '# BEGIN AUTOSECURE' >> "$CSF_DENY_FILE"
+echo '198.51.100.30 # manual' >> "$CSF_DENY_FILE"
+cp "$CSF_DENY_FILE" "$tmpdir/broken"
+if (csf_sync "$tmpdir/dryrun_list.txt") 2>/dev/null; then exit 1; fi
+cmp "$CSF_DENY_FILE" "$tmpdir/broken"
 
-IPFW_BIN="$tmpdir/mock_ipfw"
-IPFW_TABLE="autosecure"
-IPFW_RULE_NUM="100"
-EGF=1
-_apply_with_ipfw "$tmpdir/dryrun_list.txt"
-
-if grep -q "^table autosecure create type addr$" "$mock_ipfw_log" && \
-   grep -q "^table autosecure flush$" "$mock_ipfw_log" && \
-   grep -q "^table autosecure add 1.2.3.4$" "$mock_ipfw_log" && \
-   grep -q "^table autosecure add 2001:db8::1/64$" "$mock_ipfw_log" && \
-   grep -q "^-q add 100 deny ip from table(autosecure) to any in$" "$mock_ipfw_log" && \
-   grep -q "^-q add 100 deny ip from any to table(autosecure) out$" "$mock_ipfw_log"; then
-  printf 'PASS: ipfw apply creates/flushes/populates table and adds in/out deny rules\n'
-else
-  printf 'FAIL: ipfw apply behavior\n'
-  cat "$mock_ipfw_log"
-  exit 1
-fi
-
-FIREWALL_BACKEND="csf"
-_validate_settings
-FIREWALL_BACKEND="ipfw"
-_validate_settings
-printf 'PASS: validate_settings accepts csf and ipfw\n'
-
-printf 'All tests passed.\n'
+ipfw() {
+    echo "$*" >> "$tmpdir/ipfw.log"
+    case $* in
+        list) cat "$tmpdir/rules" ;;
+        'table autosecure info') [[ -s $tmpdir/rules ]] ;;
+    esac
+}
+: > "$tmpdir/rules"
+ipfw_sync "$tmpdir/dryrun_list.txt"
+grep -q '^table autosecure create type addr$' "$tmpdir/ipfw.log"
+grep -Eq '^table as_[0-9_]+ add 1.2.3.4$' "$tmpdir/ipfw.log"
+grep -Eq '^table as_[0-9_]+ add 2001:db8::1/64$' "$tmpdir/ipfw.log"
+grep -Eq '^table as_[0-9_]+ swap autosecure$' "$tmpdir/ipfw.log"
+grep -Fxq -- '-q add 100 deny ip from table(autosecure) to any in' "$tmpdir/ipfw.log"
+grep -Fxq -- '-q add 100 deny ip from any to table(autosecure) out' "$tmpdir/ipfw.log"
+echo '00100 allow ip from any to any' > "$tmpdir/rules"
+if (ipfw_sync "$tmpdir/dryrun_list.txt") 2>/dev/null; then exit 1; fi
+if grep -Eq 'delete|flush|table autosecure destroy' "$tmpdir/ipfw.log"; then exit 1; fi
+for FIREWALL_BACKEND in csf ipfw; do _validate_settings; done
+printf 'PASS: malformed CSF blocks and occupied ipfw slots preserved\n'

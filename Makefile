@@ -3,13 +3,13 @@
 TAG ?=
 
 validate:
-	bash -n autosecure.sh tests/test_parsing.sh tests/test_urls.sh
-	shellcheck autosecure.sh tests/test_parsing.sh tests/test_urls.sh
-	bash tests/test_parsing.sh
+	@for script in autosecure.sh tests/*.sh; do bash -n "$$script" || exit 1; done
+	shellcheck autosecure.sh tests/*.sh
+	$(MAKE) test
 	bash tests/test_urls.sh
 
 test:
-	bash tests/test_parsing.sh
+	@for suite in parsing cache nft xt zones; do bash tests/test_$$suite.sh || exit 1; done
 
 test-urls:
 	bash tests/test_urls.sh
