@@ -86,20 +86,20 @@ cosign verify-blob sha256sums.txt \
 
 Only continue if the signature is valid. Use `sha256sum` (`sha256 -q` on FreeBSD) on each package or recipe and compare its hash and filename with the signed manifest. For manual builds verify the actual workflow ref instead of assuming a tag build.
 
-**Alpine:** the `noarch` APK uses Bash, curl, jq and nftables. This is a local package, not an Alpine repository package. After verifying the signed checksums above, install just that file as root (`--allow-untrusted` applies to this command because there’s no Alpine repository signature):
+**Alpine:** check the [signed manifest and repository status](docs/cloudsmith.md#debian-rpm-and-alpine) before installing. The `noarch` APK uses Bash, curl, jq and nftables. This is a local package, not an Alpine repository package. After verifying the signed checksums above, install just that file as root (`--allow-untrusted` applies to this command because there’s no Alpine repository signature):
 
 ```sh
 apk add --allow-untrusted "./autosecure-${TAG#v}-r0.apk"
 ```
 
-**Nix on Linux:** download `autosecure.nix`. It fetches the exact release archive by SHA-256 and includes the tools for nftables. With `<nixpkgs>` configured:
+**Nix on Linux:** [use the signed x86_64 cache](docs/cloudsmith.md#nix-on-linux) or download `autosecure.nix` to build locally. It fetches the exact release archive by SHA-256 and includes the tools for nftables. With `<nixpkgs>` configured:
 
 ```bash
 nix-build -E 'with import <nixpkgs> {}; callPackage ./autosecure.nix {}'
 ./result/bin/autosecure --help
 ```
 
-**FreeBSD:** download `freebsd-port-${TAG}.tar.gz`. This is a local port, not a prebuilt `pkg`. With an up-to-date Ports tree, extract it in an empty directory and build the package:
+**FreeBSD:** [verify the port and source archive](docs/cloudsmith.md#freebsd-and-other-source-downloads). This is a local port, not a prebuilt `pkg`. With an up-to-date Ports tree, extract `freebsd-port-${TAG}.tar.gz` in an empty directory and build the package:
 
 ```sh
 tar -xzf "freebsd-port-${TAG}.tar.gz"
