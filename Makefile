@@ -9,6 +9,7 @@ validate:
 	bash tests/test_urls.sh
 
 test:
+	python3 -B tests/test_cloudsmith.py
 	@for suite in parsing cache feeds nft nft_services xt xt_direction zones bsd_direction; do bash tests/test_$$suite.sh || exit 1; done
 
 test-urls:
