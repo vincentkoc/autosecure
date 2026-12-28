@@ -9,7 +9,7 @@ validate:
 	bash tests/test_urls.sh
 
 test:
-	@for suite in parsing cache nft xt zones; do bash tests/test_$$suite.sh || exit 1; done
+	@for suite in parsing cache feeds nft nft_services xt xt_direction zones bsd_direction; do bash tests/test_$$suite.sh || exit 1; done
 
 test-urls:
 	bash tests/test_urls.sh

@@ -10,6 +10,8 @@ XTABLES_WAIT=${AUTOSECURE_XTABLES_WAIT:-${XTABLES_WAIT:-5}}
 IPSET_ENABLE=${AUTOSECURE_IPSET_ENABLE:-${IPSET_ENABLE:-0}}
 IPV6_ENABLE=${AUTOSECURE_IPV6_ENABLE:-${IPV6_ENABLE:-0}}
 EGF=${AUTOSECURE_EGF:-${EGF:-1}}
+OPTIONAL_FEEDS=${AUTOSECURE_OPTIONAL_FEEDS:-}
+CACHE_HOURS=${AUTOSECURE_CACHE_HOURS:-48}
 AUTOSECURE_EXTRA_FEEDS=${AUTOSECURE_EXTRA_FEEDS:-${EXTRA_FEEDS:-}}
 CSF_DENY_FILE=${AUTOSECURE_CSF_DENY_FILE:-${CSF_DENY_FILE:-/etc/csf/csf.deny}}
 IPFW_TABLE=${AUTOSECURE_IPFW_TABLE:-${IPFW_TABLE:-autosecure}}
@@ -67,6 +69,8 @@ Environment:
   AUTOSECURE_XTABLES_WAIT=<seconds>
   AUTOSECURE_IPV6_ENABLE=0|1
   AUTOSECURE_IPSET_ENABLE=0|1
+  AUTOSECURE_OPTIONAL_FEEDS=ssh,web,cins,dshield,binarydefense
+  AUTOSECURE_CACHE_HOURS=48 (1-168)
   AUTOSECURE_EXTRA_FEEDS=<url1,url2,...>
   AUTOSECURE_EGF=0|1
   AUTOSECURE_CSF_DENY_FILE=<path>
@@ -83,6 +87,7 @@ _validate_settings() {
     esac
     [[ $RULE_POSITION == top || $RULE_POSITION == append ]] || die 'expected top or append'
     [[ $XTABLES_WAIT =~ ^[0-9]+$ ]] || die 'invalid xtables wait'
+    if [[ ! $CACHE_HOURS =~ ^[1-9][0-9]{0,2}$ ]] || (( CACHE_HOURS > 168 )); then die 'expected cache lifetime of 1 to 168 hours'; fi
     local flag id
     for flag in "$IPV6_ENABLE" "$IPSET_ENABLE" "$EGF"; do
         [[ $flag == 0 || $flag == 1 ]] || die 'expected 0 or 1 for boolean options'
@@ -144,18 +149,28 @@ parse_addresses() {
 _parse_static_blocklist_file() { parse_addresses plain "$@"; }
 _parse_dshield_file() { parse_addresses range "$@"; }
 _parse_extra_feeds() { printf '%s\n' "$AUTOSECURE_EXTRA_FEEDS" | tr ',' '\n' | awk 'NF {print $1}'; }
+# Keep policy attached to the source. Never log custom URLs or use them as paths.
 feed_sources() {
     cat <<'FEEDS'
-https://www.spamhaus.org/drop/drop.txt
-https://www.spamhaus.org/drop/dropv6.txt
-https://feeds.dshield.org/block.txt
-https://rules.emergingthreats.net/blockrules/compromised-ips.txt
-https://lists.blocklist.de/lists/strongips.txt
-https://www.binarydefense.com/banlist.txt
-https://blocklist.greensnow.co/greensnow.txt
-https://raw.githubusercontent.com/stamparm/ipsum/master/levels/5.txt
+drop4 https://www.spamhaus.org/drop/drop_v4.json
+drop6 https://www.spamhaus.org/drop/drop_v6.json
+et https://rules.emergingthreats.net/blockrules/compromised-ips.txt
+strong https://lists.blocklist.de/lists/strongips.txt
+ipsum https://raw.githubusercontent.com/stamparm/ipsum/master/levels/5.txt
 FEEDS
-    _parse_extra_feeds
+    local opt
+    while IFS= read -r opt; do
+        case $opt in
+            dshield) echo 'dshield https://feeds.dshield.org/block.txt' ;;
+            binarydefense) echo 'binarydefense https://www.binarydefense.com/banlist.txt' ;;
+            ssh) echo 'ssh https://lists.blocklist.de/lists/ssh.txt' ;;
+            web) echo 'web https://lists.blocklist.de/lists/apache.txt' ;;
+            cins) echo 'cins https://cinsscore.com/list/ci-badguys.txt' ;;
+            '') ;;
+            *) die 'unknown optional feed; see --help' ;;
+        esac
+    done < <(printf '%s\n' "$OPTIONAL_FEEDS" | tr ',' '\n' | sort -u)
+    _parse_extra_feeds | awk '{print "custom",$0}'
 }
 fetch_feed() {
     if command -v curl >/dev/null; then
@@ -164,74 +179,173 @@ fetch_feed() {
         wget -q --https-only -T 45 -t 2 -O "$2" -- "$1"
     fi
 }
+
+# SHA-256 makes changing a custom URL invalidate just that cache, even if
+# the position of the URL in the list is reused. Never persist the URL.
+custom_key() {
+    if command -v sha256sum >/dev/null; then sha256sum
+    elif command -v shasum >/dev/null; then shasum -a 256
+    else sha256 -q; fi | awk '{print $1}'
+}
+parse_source() {
+    local name=$1 file=$2 kind=plain
+    case $name in
+        drop4|drop6)
+            # DROP is newline-delimited JSON. Reject partial responses even
+            # when the prefix of the file contains valid addresses.
+            jq -ser --arg family "${name#drop}" '
+                if (length > 1 and .[-1].type == "metadata" and .[-1].records == length-1)
+                then .[0:-1][] | .cidr |
+                    if (type == "string" and test("^[a-fA-F0-9.:]+/[0-9]+$") and
+                        (contains(":") == ($family == "6"))) then . else error("bad CIDR") end
+                else error("incomplete DROP feed") end' "$file" > "$work/cidrs" 2> "$work/json-error" || return 1
+            file=$work/cidrs ;;
+        dshield) kind=range ;;
+    esac
+    parse_addresses "$kind" "$file" "$work/stats" > "$work/parsed" || return 1
+    [[ -s $work/parsed ]] || return 1
+    case $name in
+        ssh|web|cins|strong|ipsum) if grep -q / "$work/parsed"; then return 1; fi ;;
+    esac
+    if [[ $name != custom ]]; then grep -Eq ' invalid=0$' "$work/stats" || return 1; fi
+}
+
+cached_source() {
+    local file=$1 name=$2 saved
+    [[ -f $file && ! -L $file ]] || return 1
+    IFS= read -r saved < "$file" || return 1
+    [[ $saved =~ ^[1-9][0-9]{0,10}$ ]] || return 1
+    (( saved <= now && now - saved < CACHE_HOURS * 3600 )) || return 1
+    tail -n +2 "$file" > "$work/download" || return 1
+    parse_source "$name" "$work/download"
+}
+
 collect() {
-    local src i=0 label collected unique
+    local src name key digest i=0 label collected unique now group
+    now=$(date +%s)
     feed_sources > "$work/sources"
     notice "Feed sources configured: $(awk 'END {print NR}' "$work/sources")"
-    : > "$work/raw"
-    while IFS= read -r src; do
-        i=$((i+1))
-        [[ $src == https://* ]] || die "feed $i must use HTTPS"
-        # Custom feed paths or query strings may be private. Only display built-ins.
-        label='custom feed'
-        if (( i <= 8 )); then label=${src#https://}; label=${label#www.}; fi
+    mkdir -p "$work/staged"
+    for group in raw both ssh web cins; do : > "$work/$group"; done
+    while read -r name src; do
+        if [[ -z $src ]]; then src=$name; name=custom; fi
+        [[ $src == https://* ]] || die 'expected an HTTPS feed URL'
+        case $name in
+            ssh|web) [[ $FIREWALL_BACKEND == nft ]] || die 'ssh and web feeds require nft; refusing to broaden the port scope' ;;
+        esac
+        i=$((i+1)); key=$name; label=${src#https://}
+        if [[ $name == custom ]]; then
+            label='custom feed'
+            digest=$(printf '%s' "$src" | custom_key)
+            [[ $digest =~ ^[0-9a-f]{64}$ ]] || die 'cannot identify custom feed'
+            key=custom-$digest
+        fi
         notice "[$i] Downloading $label"
-        if ! fetch_feed "$src" "$work/download"; then notice "[$i] Download failed. Skipping this source."; continue; fi
-        notice "[$i] Parsing hosts in $label..."
-        case $src in
-            https://feeds.dshield.org/block.txt) _parse_dshield_file "$work/download" "$work/stats" ;;
-            *) _parse_static_blocklist_file "$work/download" "$work/stats" ;;
-        esac >> "$work/raw"
+        if fetch_feed "$src" "$work/download" 2> "$work/fetch-error" && parse_source "$name" "$work/download"; then
+            if (( ! DRY_RUN )); then
+                # Keep original metadata, including the DROP date and copyright.
+                { printf '%s\n' "$now"; cat "$work/download"; } > "$work/staged/$key"
+            fi
+        elif cached_source "$STATE_DIR/feeds/$key" "$name"; then
+            notice "[$i] Download failed or invalid. Using unexpired cache for $label."
+        else
+            notice "[$i] Unavailable or invalid, no usable cache. Skipping $label."
+            continue
+        fi
         notice "[$i] Stats: $(<"$work/stats")"
+        case $name in
+            ssh|web|cins) filter_family "$work/parsed" > "$work/$name" ;;
+            drop4|drop6) cat "$work/parsed" >> "$work/raw"; cat "$work/parsed" >> "$work/both" ;;
+            *) cat "$work/parsed" >> "$work/raw" ;;
+        esac
     done < "$work/sources"
     sort -u "$work/raw" > "$work/fresh"
     collected=$(awk 'END {print NR}' "$work/raw")
     unique=$(awk 'END {print NR}' "$work/fresh")
     notice "Feed summary: collected=$collected, unique=$unique, deduped=$((collected - unique))"
-    if [[ -s $work/fresh ]]; then
-        filter_family "$work/fresh" > "$work/list"
-    else
-        : > "$work/list"
-    fi
+    filter_family "$work/fresh" > "$work/list"
+    filter_family "$work/both" | sort -u > "$work/outbound"
+    if (( ! EGF )); then : > "$work/outbound"; fi
     if [[ ! -s $work/list ]]; then
-        [[ -s $STATE_DIR/blocked_ips.txt ]] || die 'no usable feeds or cache; firewall unchanged'
-        _parse_static_blocklist_file "$STATE_DIR/blocked_ips.txt" | filter_family - > "$work/list"
-        [[ -s $work/list ]] || die 'no valid cached entries for selected families'
-        notice 'using previous cache'
-        : > "$work/fresh"
+        # Old combined snapshots have no source or age. They are useful for
+        # migration previews only; never apply them as a fallback.
+        if (( DRY_RUN )) && [[ ! -d $STATE_DIR/feeds && -s $STATE_DIR/blocked_ips.txt ]]; then
+            notice 'Preview only: legacy cache, unknown age; cannot apply'
+            _parse_static_blocklist_file "$STATE_DIR/blocked_ips.txt" | filter_family - > "$work/list"
+        fi
+        [[ -s $work/list ]] || die 'no usable feeds or cache; firewall unchanged'
     fi
+    if [[ $FIREWALL_BACKEND == csf ]]; then
+        # Count only what a plain CSF deny block can safely enforce.
+        if (( EGF )) && [[ ! -s $work/outbound ]]; then die 'no usable DROP data for CSF; firewall unchanged'; fi
+        cp "$work/outbound" "$work/list"
+    fi
+    if [[ -s $work/cins ]]; then notice "CINS report only: $(awk 'END {print NR}' "$work/cins") entries; no CINS rules"; fi
+}
+
+publish_cache() {
+    local file
+    mkdir -p "$STATE_DIR/feeds"
+    for file in "$work/staged/"*; do
+        [[ -f $file ]] || continue
+        pending=$(mktemp "$STATE_DIR/feeds/.tmp.XXXXXXXX")
+        cp "$file" "$pending"
+        mv -f "$pending" "$STATE_DIR/feeds/${file##*/}"; pending=''
+    done
+    pending=$(mktemp "$STATE_DIR/cache.XXXXXXXX")
+    cp "$work/list" "$pending"
+    mv -f "$pending" "$STATE_DIR/blocked_ips.txt"; pending=''
 }
 filter_family() { awk -v six="$IPV6_ENABLE" 'six || !/:/' "$1"; }
 
-# nft owns four sets, not the surrounding table. Base chains are created
-# once. Emptying the two destination sets disables egress without touching
-# the hooks. Never issue a table/chain flush, even on initial installation.
+# Keep the exact same match for installation and ownership checks.
+nft_match() {
+    local proto=ip field=saddr ports=''
+    if [[ $2 == 6 ]]; then proto=ip6; fi
+    case $1 in
+        dst) field=daddr ;;
+        ssh) ports=' tcp dport 22' ;;
+        web) ports=' tcp dport { 80, 443 }' ;;
+    esac
+    printf '%s %s @as_%s%s%s' "$proto" "$field" "$1" "$2" "$ports"
+}
+
+# Four base sets plus one pair per opted-in service. Leave hooks in place
+# when disabling a feed; clear only its sets in the same atomic transaction.
 nft_plan() {
-    local table="inet $NFT_TABLE" key family hook dir field proto
+    local table="inet $NFT_TABLE" key family hook dir hooks list action
     if [[ $2 != refresh ]]; then
         if [[ $2 == install ]]; then printf 'create table %s\n' "$table"; fi
         for hook in input forward output; do
             printf 'create chain %s as_%s { type filter hook %s priority 0; policy accept; }\n' "$table" "$hook" "$hook"
         done
     fi
-    for family in 4 6; do
-        proto=ip; if [[ $family == 6 ]]; then proto=ip6; fi
-        for dir in src dst; do
+    for dir in src dst ssh web; do
+        action=$2
+        case $dir in
+            src) list=$1; hooks='input forward' ;;
+            dst) list=${3-$1}; hooks=output ;;
+            ssh|web)
+                list=$work/$dir; hooks=input
+                # Apply provides the installed service names. Preview assumes
+                # requested pairs follow the base install/refresh scenario.
+                if [[ " ${4-} " == *" $dir "* ]]; then action=refresh
+                elif [[ ! -s $list ]]; then continue
+                elif (( $# >= 4 )); then action=install
+                fi ;;
+        esac
+        for family in 4 6; do
             key="as_${dir}${family}"
-            if [[ $2 != refresh ]]; then
+            if [[ $action != refresh ]]; then
                 printf 'create set %s %s { type ipv%s_addr; flags interval; auto-merge; comment "autosecure:feed:v1"; }\n' "$table" "$key" "$family"
-                for hook in input forward output; do
-                    if [[ $hook == output ]]; then
-                        [[ $dir == dst ]] || continue; field=daddr
-                    else
-                        [[ $dir == src ]] || continue; field=saddr
-                    fi
-                    printf 'add rule %s as_%s %s %s @%s counter drop comment "autosecure:feed:v1"\n' "$table" "$hook" "$proto" "$field" "$key"
+                for hook in $hooks; do
+                    printf 'add rule %s as_%s %s counter drop comment "autosecure:feed:v1"\n' "$table" "$hook" "$(nft_match "$dir" "$family")"
                 done
             else
                 printf 'flush set %s %s\n' "$table" "$key"
             fi
             if [[ $dir == dst && $EGF == 0 ]]; then continue; fi
+            if [[ ( $dir == ssh || $dir == web ) && ! -s $list ]]; then continue; fi
             awk -v six="$family" -v target="$table $key" '
                 (index($0, ":") ? 6 : 4) == six {
                     if (!n) printf "add element %s { ",target
@@ -239,49 +353,67 @@ nft_plan() {
                     if (++n == 512) { print " }"; n=0 }
                 }
                 END { if(n) print " }" }
-            ' "$1"
+            ' "$list" || die "cannot read nft $dir feed"
         done
     done
 }
 nft_sync() {
-    local nft_action=install name
+    local nft_action=install name dir family services='' outbound=${2-$1}
     if (( DRY_RUN )); then
-        printf '# Initial installation (no state probed)\n'; nft_plan "$1" install
-        printf '# Subsequent refresh instead of installation\n'; nft_plan "$1" refresh
+        printf '# Initial installation (no state probed)\n'; nft_plan "$1" install "$outbound"
+        printf '# Subsequent refresh instead of installation\n'; nft_plan "$1" refresh "$outbound"
         return
     fi
-    nft list tables > "$work/tables"
+    nft list tables > "$work/tables" || die 'cannot inspect nft tables'
     if grep -Fxq "table inet $NFT_TABLE" "$work/tables"; then
         nft_action=attach
-        nft -t list table inet "$NFT_TABLE" > "$work/current"
+        nft -t list table inet "$NFT_TABLE" > "$work/current" || die 'cannot inspect nft table'
         if grep -Eq '^[[:space:]]*flags .*dormant' "$work/current"; then
             die 'refusing to activate a dormant nft table'
         fi
         if grep -Eq '^[[:space:]]*set bad_ipv[46][[:space:]]' "$work/current"; then
             die 'legacy or ambiguous nft sets present; see README migration before applying'
         fi
-        if grep -Eq '^[[:space:]]*(set as_(src|dst)[46]|chain as_(input|output|forward))[[:space:]]' "$work/current"; then
+        if grep -Eq '^[[:space:]]*(set as_(src|dst|ssh|web)[46]|chain as_(input|output|forward))[[:space:]]' "$work/current"; then
             nft_action=refresh
-            for name in as_src4 as_dst4 as_src6 as_dst6; do
-                nft -t list set inet "$NFT_TABLE" "$name" > "$work/set"
-                grep -Eq '^[[:space:]]*comment "autosecure:feed:v1";?[[:space:]]*$' "$work/set" || die "unowned nft set: $name"
+            for dir in src dst ssh web; do
+                if [[ $dir == ssh || $dir == web ]]; then
+                    grep -Eq "^[[:space:]]*set as_${dir}[46][[:space:]]" "$work/current" || continue
+                    services="$services $dir"
+                fi
+                for family in 4 6; do
+                    name=as_$dir$family
+                    nft -t list set inet "$NFT_TABLE" "$name" > "$work/set" || die "missing nft set: $name"
+                    grep -Eq '^[[:space:]]*comment "autosecure:feed:v1";?[[:space:]]*$' "$work/set" || die "unowned nft set: $name"
+                    # A second consumer could turn a port-specific feed into
+                    # a broader block, even if our own input rule is intact.
+                    if [[ $dir == ssh || $dir == web ]]; then
+                        [[ $(grep -Ec "@$name([^[:alnum:]_]|$)" "$work/current") == 1 ]] || die "unexpected nft references: $name"
+                    fi
+                done
             done
             for name in input output forward; do
-                nft list chain inet "$NFT_TABLE" "as_$name" > "$work/chain"
-                verify_hook "$name" "$work/chain"
+                nft list chain inet "$NFT_TABLE" "as_$name" > "$work/chain" || die "missing nft chain: as_$name"
+                verify_hook "$name" "$work/chain" "$services"
             done
         fi
     fi
-    nft_plan "$1" "$nft_action" > "$work/transaction"
+    nft_plan "$1" "$nft_action" "$outbound" "$services" > "$work/transaction"
     nft -f "$work/transaction"
 }
 verify_hook() {
-    local dir=src addr=saddr proto=ip v
-    if [[ $1 == output ]]; then dir=dst; addr=daddr; fi
-    grep -Fq "type filter hook $1 " "$2" || die "missing $1 hook"
-    for v in 4 6; do
-        if [[ $v == 6 ]]; then proto=ip6; fi
-        grep -Eq "$proto $addr @as_$dir$v .*drop comment \"autosecure:feed:v1\"" "$2" || die "missing $1 IPv$v feed rule"
+    local dirs=src dir v
+    if [[ $1 == input ]]; then dirs="src ${3-}"; fi
+    if [[ $1 == output ]]; then dirs=dst; fi
+    grep -Eq "^[[:space:]]*type filter hook $1 priority (filter|0); policy accept;[[:space:]]*$" "$2" || die "missing $1 hook"
+    for dir in $dirs; do
+        for v in 4 6; do
+            awk -v rule="$(nft_match "$dir" "$v") counter drop comment \"autosecure:feed:v1\"" '
+                { sub(/^[[:space:]]+/, ""); sub(/counter packets [0-9]+ bytes [0-9]+/, "counter") }
+                $0 == rule { found++ }
+                END { exit (found != 1) }
+            ' "$2" || die "missing or ambiguous $1 IPv$v $dir rule"
+        done
     done
 }
 
@@ -289,33 +421,44 @@ verify_hook() {
 # Only bare jumps are ours. Repair duplicates at the first jump's original
 # position, deleting by exact spec (never by a potentially stale rule number).
 _xt_hooks() {
-    awk -v pos="$RULE_POSITION" -v out="$EGF" '
+    awk -v pos="$RULE_POSITION" -v out="$EGF" -v output="$1" '
         $1 == "-A" {
             n[$2]++
-            if (NF == 4 && $3 == "-j" && $4 == target[$2] && !count[$2]++)
-                first[$2] = n[$2]
+            if (NF != 4 || $3 != "-j") next
+            if ($4 != "Autosecure" && !($2 == "OUTPUT" && $4 == "AutosecureOut")) next
+            if (!count[$2]++) first[$2] = n[$2]
+            jumps[$2,$4]++
         }
-        function hook(chain, enabled,    jump,i) {
-            jump = " -j " target[chain]
-            if (enabled && count[chain] == 1) return
-            for (i = 0; i < count[chain]; i++) print "-D " chain jump
+        function hook(chain, enabled, target,    jump,i) {
+            if (enabled && count[chain] == 1 && jumps[chain,target]) return
+            for (i = 0; i < jumps[chain,"Autosecure"]; i++) print "-D",chain,"-j Autosecure"
+            for (i = 0; i < jumps[chain,"AutosecureOut"]; i++) print "-D",chain,"-j AutosecureOut"
             if (!enabled) return
+            jump = " -j " target
             if (count[chain]) print "-I " chain " " first[chain] jump
             else if (pos == "top") print "-I " chain " 1" jump
             else print "-A " chain jump
         }
-        BEGIN { target["INPUT"] = "Autosecure"; target["FORWARD"] = "Autosecure"; target["OUTPUT"] = "Autosecure" }
-        END { hook("INPUT", 1); hook("FORWARD", 1); hook("OUTPUT", out) }
+        END { hook("INPUT", 1, "Autosecure"); hook("FORWARD", 1, "Autosecure"); hook("OUTPUT", out, output) }
     '
 }
 
 _xt_family() {
-    local feed=$1 v=$2 xt=iptables family=inet live=AutosecureV$2
+    local feed=$1 v=$2 outbound=$3 xt=iptables family=inet output=Autosecure i
     : "${work:?private work directory required}"
     local hooks=$work/xt.hooks rules=$work/xt.rules batch=$work/xt.set
-    local stage=${live}_$$_$RANDOM
     if [[ $v == 6 ]]; then xt=ip6tables; family=inet6; fi
     local -a spec=(hash:net family "$family" maxelem 1048576)
+    local -a feeds=("$feed") live=("AutosecureV$v") stage
+    if [[ $outbound != "$feed" ]]; then
+        # Never swap new source-only entries into a legacy set still used for dst.
+        output=AutosecureOut
+        live[0]=AutosecureInV$v
+        if [[ $EGF == 1 ]]; then
+            feeds[1]=$outbound
+            live[1]=AutosecureOutV$v
+        fi
+    fi
     if [[ $DRY_RUN == 1 ]]; then
         printf '# Assuming no existing hooks; apply reconciles exact jumps via %s -S.\n' "$xt"
         : > "$hooks" || die 'Cannot initialize hook preview'
@@ -327,69 +470,93 @@ _xt_family() {
 
     # --noflush rebuilds just the declared chains. An empty family clears stale entries.
     printf '%s\n' '*filter' ':Autosecure - [0:0]' ':AutosecureAct - [0:0]' > "$rules" || die 'Cannot start rules'
-    _xt_hooks < "$hooks" >> "$rules" || die 'Cannot plan hooks'
+    if [[ $output == AutosecureOut ]]; then
+        printf '%s\n' ':AutosecureOut - [0:0]' >> "$rules" || die 'Cannot start outbound chain'
+    fi
+    _xt_hooks "$output" < "$hooks" >> "$rules" || die 'Cannot plan hooks'
     if [[ $IPSET_ENABLE == 1 ]]; then
-        awk -v v="$v" -v stage="$stage" '
-            NF && (index($0, ":") ? 6 : 4) == v {
-                print "add",stage,$0
-            }
-        ' < "$feed" > "$batch" || die "Cannot prepare $live"
-        printf '%s\n' "-A Autosecure -m set --match-set $live src -j AutosecureAct" >> "$rules" || die 'Cannot write inbound rule'
+        : > "$batch" || die 'Cannot start set batch'
+        for i in "${!live[@]}"; do
+            stage[i]=${live[i]}_$$_$RANDOM
+            awk -v v="$v" -v stage="${stage[i]}" '
+                NF && (index($0, ":") ? 6 : 4) == v { print "add",stage,$0 }
+            ' < "${feeds[i]}" >> "$batch" || die "Cannot prepare ${live[i]}"
+        done
+        printf '%s\n' "-A Autosecure -m set --match-set ${live[0]} src -j AutosecureAct" >> "$rules" || die 'Cannot write inbound rule'
         if [[ $EGF == 1 ]]; then
-            printf '%s\n' "-A Autosecure -m set --match-set $live dst -j AutosecureAct" >> "$rules" || die 'Cannot write outbound rule'
+            printf '%s\n' "-A $output -m set --match-set ${live[1]:-${live[0]}} dst -j AutosecureAct" >> "$rules" || die 'Cannot write outbound rule'
         fi
     else
-        awk -v v="$v" -v out="$EGF" '
+        awk -v v="$v" -v out="$EGF" -v output="$output" '
             NF && (index($0, ":") ? 6 : 4) == v {
-                print "-A Autosecure -s", $0, "-j AutosecureAct"
-                if (out) print "-A Autosecure -d", $0, "-j AutosecureAct"
+                if (FILENAME == ARGV[1]) print "-A Autosecure -s", $0, "-j AutosecureAct"
+                if (out && FILENAME == ARGV[ARGC-1]) print "-A",output,"-d", $0, "-j AutosecureAct"
             }
-        ' < "$feed" >> "$rules" || die "Cannot build $xt rules"
+        ' "${feeds[@]}" >> "$rules" || die "Cannot build $xt rules"
     fi
-    printf '%s\n' '-A AutosecureAct -m limit --limit 3/minute -j LOG --log-prefix "[AUTOSECURE BLOCK] "' '-A AutosecureAct -j DROP' >> "$rules"
-    printf 'COMMIT\n' >> "$rules" || die 'Cannot finish rules'
+    printf '%s\n' '-A AutosecureAct -m limit --limit 3/minute -j LOG --log-prefix "[AUTOSECURE BLOCK] "' '-A AutosecureAct -j DROP' 'COMMIT' >> "$rules" || die 'Cannot finish rules'
 
     if [[ $DRY_RUN == 1 ]]; then
         local IFS=' '
         if [[ $IPSET_ENABLE == 1 ]]; then
-            printf 'ipset create %s %s\n' "$stage" "${spec[*]}"
+            for i in "${!live[@]}"; do printf 'ipset create %s %s\n' "${stage[i]}" "${spec[*]}"; done
             printf "ipset -exist restore <<'SETS'\n"
             cat "$batch"
-            printf 'SETS\nipset -exist create %s %s\n' "$live" "${spec[*]}"
-            printf 'ipset swap %s %s\n' "$stage" "$live"
+            printf 'SETS\n'
+            for i in "${!live[@]}"; do printf 'ipset -exist create %s %s\n' "${live[i]}" "${spec[*]}"; done
+            for i in "${!live[@]}"; do printf 'ipset swap %s %s\n' "${stage[i]}" "${live[i]}"; done
         fi
         printf "%s-restore --noflush -w %s <<'RULES'\n" "$xt" "$XTABLES_WAIT"
         cat "$rules"
         printf 'RULES\n'
-        if [[ $IPSET_ENABLE == 1 ]]; then printf 'ipset destroy %s\n' "$stage"; fi
+        if [[ $IPSET_ENABLE == 1 ]]; then printf 'ipset destroy %s\n' "${stage[@]}"; fi
         return 0
     fi
 
+    local created=0 swapped=0 error=''
     if [[ $IPSET_ENABLE == 1 ]]; then
-        # Exclusive create: never clean up a colliding or pre-existing staging set.
-        ipset create "$stage" "${spec[@]}" || die "Cannot create $stage"
-        if ! ipset -exist restore < "$batch" || ! ipset -exist create "$live" "${spec[@]}" ||
-           ! ipset swap "$stage" "$live"; then
-            ipset destroy "$stage" || die "Update failed; could not clean up $stage"
-            die "Cannot update $live"
+        # Prepare every set before swapping any. Only clean up exclusive creates.
+        for i in "${!live[@]}"; do
+            if ! ipset create "${stage[i]}" "${spec[@]}"; then error="Cannot create ${stage[i]}"; break; fi
+            created=$((created + 1))
+        done
+        if [[ -z $error ]] && ! ipset -exist restore < "$batch"; then error="Cannot load $xt sets"; fi
+        if [[ -z $error ]]; then
+            for i in "${!live[@]}"; do
+                if ! ipset -exist create "${live[i]}" "${spec[@]}"; then error="Cannot create ${live[i]}"; break; fi
+            done
+        fi
+        if [[ -z $error ]]; then
+            for i in "${!live[@]}"; do
+                if ! ipset swap "${stage[i]}" "${live[i]}"; then error="Cannot update ${live[i]}"; break; fi
+                swapped=$((swapped + 1))
+            done
         fi
     fi
-    if ! "$xt-restore" --noflush -w "$XTABLES_WAIT" < "$rules"; then
-        if [[ $IPSET_ENABLE == 1 ]]; then
-            ipset swap "$stage" "$live" || die "$xt restore and rollback failed; old set retained as $stage"
-            ipset destroy "$stage" || die "$xt restore failed; could not clean up $stage"
+    if [[ -z $error ]] && ! "$xt-restore" --noflush -w "$XTABLES_WAIT" < "$rules"; then error="$xt restore failed"; fi
+    # Roll back every completed swap even if another rollback fails. Keep any
+    # unrecovered old set for manual repair. Cleanup errors must not trigger undo.
+    if [[ -n $error ]]; then
+        for ((i=swapped-1; i>=0; i--)); do
+            if ! ipset swap "${stage[i]}" "${live[i]}"; then
+                error+="; rollback failed; old set retained as ${stage[i]}"
+                unset 'stage[i]'
+            fi
+        done
+    fi
+    for ((i=0; i<created; i++)); do
+        [[ -n ${stage[i]:-} ]] || continue
+        if ! ipset destroy "${stage[i]}"; then
+            error="${error:-$xt committed}; could not clean up ${stage[i]}"
         fi
-        die "$xt restore failed"
-    fi
-    if [[ $IPSET_ENABLE == 1 ]]; then
-        ipset destroy "$stage" || die "$xt committed; could not clean up $stage"
-    fi
+    done
+    if [[ -n $error ]]; then die "$error"; fi
 }
 
 # Caller supplies validated numeric addresses, a private work dir and the state lock.
 xt_sync() {
-    _xt_family "$1" 4
-    if [[ $IPV6_ENABLE == 1 ]]; then _xt_family "$1" 6; fi
+    _xt_family "$1" 4 "${2-$1}"
+    if [[ $IPV6_ENABLE == 1 ]]; then _xt_family "$1" 6 "${2-$1}"; fi
 }
 
 # firewalld rejects overlapping networks. Both zone backends use Python's
@@ -498,7 +665,7 @@ zone_sync() {
         persistent=$(firewall-cmd --permanent --get-ipsets) || die 'Cannot list permanent ipsets'
         running=$(firewall-cmd --get-ipsets) || die 'Cannot list runtime ipsets'
     fi
-    if [[ $EGF == 1 && -s $1 ]]; then
+    if [[ $EGF == 1 && -s ${2:-$1} ]]; then
         if [[ $DRY_RUN == 1 ]]; then
             printf 'firewall-cmd --permanent --new-policy=%s\n' "$id"
             printf 'firewall-cmd --permanent --policy=%s --add-ingress-zone=HOST --add-egress-zone=public\n' "$id"
@@ -524,7 +691,8 @@ zone_sync() {
         awk -v f="$family" 'NF && (index($0,":")?6:4)==f {print}' "$1" | sort -u > "$work/feed$family" || die 'Cannot split feed'
         _as_set "${id}i$family" "$work/feed$family" "$family" source --zone=public
         if [[ $EGF == 1 ]]; then
-            _as_set "${id}o$family" "$work/feed$family" "$family" destination --policy="$id"
+            awk -v f="$family" 'NF && (index($0,":")?6:4)==f {print}' "${2:-$1}" | sort -u > "$work/out$family" || die 'Cannot split egress feed'
+            _as_set "${id}o$family" "$work/out$family" "$family" destination --policy="$id"
         else
             _as_set "${id}o$family" "$work/empty" "$family" destination --policy="$id"
         fi
@@ -540,16 +708,22 @@ ufw_sync() {
     if [[ $DRY_RUN == 1 ]]; then
         while IFS= read -r ip || [[ -n $ip ]]; do
             printf 'ufw prepend deny in from %s comment %s\n' "$ip" "$tag"
-            if [[ $EGF == 1 ]]; then printf 'ufw prepend deny out to %s comment %s\n' "$ip" "$tag"; fi
         done < "$1"
+        if [[ $EGF == 1 ]]; then
+            while IFS= read -r ip || [[ -n $ip ]]; do
+                printf 'ufw prepend deny out to %s comment %s\n' "$ip" "$tag"
+            done < "${2:-$1}"
+        fi
         return 0
     fi
     tag=$(_as_id ufw) || die 'No UFW ID'
     ufw status numbered > "$work/status" || die 'Cannot inspect UFW'
     grep -qx 'Status: active' "$work/status" || die 'UFW inactive or unknown output'
+    cat "${2:-$1}" > "$work/ufw.out" || die 'Cannot read UFW egress list'
     awk -v tag="$tag" -v out="$EGF" '
         function canon(ip) { if(index(ip,":")) sub(/\/128$/, "", ip); else sub(/\/32$/, "", ip); return ip }
-        FILENAME==ARGV[1] { if(NF) { want["in",canon($0)]=1; if(out) want["out",canon($0)]=1 }; next }
+        FILENAME==ARGV[1] { if(NF) want["in",canon($0)]=1; next }
+        FILENAME==ARGV[2] { if(NF && out) want["out",canon($0)]=1; next }
         /^\[/ {
             n++
             if (!sub("^\\[ *" n "\\] +", "")) exit 1
@@ -566,7 +740,7 @@ ufw_sync() {
         END {
             for (i=n;i>0;i--) if(del[i]) print "del",i
             for (k in want) if(want[k] && !found[k]) {split(k,p,SUBSEP); print p[1],p[2]}
-        }' "$1" "$work/status" > "$work/plan" || die 'Cannot plan UFW update'
+        }' "$1" "$work/ufw.out" "$work/status" > "$work/plan" || die 'Cannot plan UFW update'
     while read -r dir ip; do
         case $dir in
             del) num=$ip
@@ -583,29 +757,48 @@ ufw_sync() {
 # Keep the system PF ruleset under administrator control. A dedicated anchor
 # must already be reachable; never reload pf.conf as part of a feed update.
 pf_sync() {
+    local out=${2-$1}
     {
-        printf 'table <autosecure_bad_hosts> persist\nblock in quick from <autosecure_bad_hosts> to any\n'
-        if (( EGF )); then printf 'block out quick from any to <autosecure_bad_hosts>\n'; fi
+        echo 'table <autosecure_bad_hosts> persist'
+        if (( EGF )); then echo 'table <autosecure_bad_dst> persist'; fi
+        echo 'block in quick from <autosecure_bad_hosts> to any'
+        if (( EGF )); then echo 'block out quick from any to <autosecure_bad_dst>'; fi
     } > "$work/anchor"
     if (( DRY_RUN )); then
         printf '# pfctl -a %s -f (anchor rules)\n' "$PF_ANCHOR"
         cat "$work/anchor"
         printf '# pfctl -a %s -t autosecure_bad_hosts -T replace (entries)\n' "$PF_ANCHOR"
         cat "$1"
+        if (( EGF )); then
+            printf '# pfctl -a %s -t autosecure_bad_dst -T replace (entries)\n' "$PF_ANCHOR"
+            cat "$out"
+        fi
         return
     fi
     pfctl -s info | grep 'Status: Enabled' >/dev/null || die 'enable PF before applying'
     pfctl -sr | grep -F "anchor \"$PF_ANCHOR\"" >/dev/null || die 'configure the dedicated PF anchor first; see README'
     pfctl -a "$PF_ANCHOR" -nf "$work/anchor"
     pfctl -a "$PF_ANCHOR" -f "$work/anchor"
+    if (( EGF )); then pfctl -a "$PF_ANCHOR" -t autosecure_bad_dst -T replace -f "$out"; fi
     pfctl -a "$PF_ANCHOR" -t autosecure_bad_hosts -T replace -f "$1"
 }
 
 csf_sync() {
-    local file=$CSF_DENY_FILE
+    local file=$CSF_DENY_FILE out=${2-$1} warning=''
+    # Plain csf.deny entries can block in both directions. Never promote a
+    # source-only feed; withdraw old managed entries when egress is disabled.
+    if (( ! EGF )); then
+        warning='CSF cannot enforce inbound-only filtering; EGF=0 clears the managed block'
+    elif (( $# > 1 )); then
+        warning='CSF applies only bidirectional feeds; inbound-only feeds are skipped'
+    fi
+    if [[ -n $warning ]]; then
+        printf 'autosecure: warning: %s\n' "$warning" >&2
+        if (( DRY_RUN )); then printf '# warning: %s\n' "$warning"; fi
+    fi
     {
         echo '# BEGIN AUTOSECURE'
-        awk '{print $0,"# autosecure"}' "$1"
+        if (( EGF )); then awk '{print $0,"# autosecure"}' "$out"; fi
         echo '# END AUTOSECURE'
     } > "$work/block"
     if (( DRY_RUN )); then cat "$work/block"; echo 'would run: csf -r'; return; fi
@@ -630,54 +823,93 @@ csf_sync() {
 }
 
 ipfw_sync() {
-    local name=$IPFW_TABLE num=$IPFW_RULE_NUM stage="as_$$_$RANDOM" addr
-    local inbound="deny ip from table($name) to any in" outbound="deny ip from any to table($name) out"
+    local name=$IPFW_TABLE num=$IPFW_RULE_NUM out=${2-$1} dst=$IPFW_TABLE
+    local inbound="deny ip from table($name) to any in" outbound legacy
+    local table stage addr entries refs missing=''
+    local tables=("$name")
+    # Preserve the single-table API only for legacy single-list callers.
+    if (( $# > 1 && EGF )); then
+        dst=${name}_out
+        tables+=("$dst")
+    fi
+    [[ $name != all && ${#dst} -lt 64 ]] || die 'invalid or oversized ipfw table name'
+    legacy="deny ip from any to table($name) out"
+    outbound="deny ip from any to table($dst) out"
+    if (( ! DRY_RUN )); then
+        # FreeBSD permits duplicate numbers. Reject mixed slots, duplicate
+        # rules and references outside our slot before touching either table.
+        ipfw list > "$work/ipfw.rules" || die 'cannot inspect ipfw rules'
+        awk -v n="$num" -v src="$name" -v dst="$dst" -v egf="$EGF" \
+            -v ingress="$inbound" -v egress="$outbound" -v old="$legacy" -v separate="deny ip from any to table(${name}_out) out" '
+            $1+0==n {
+                $1=""; sub(/^ /, "")
+                if (($0==old || $0==separate) && (!egf || $0!=egress)) exit 3
+                if ($0==ingress && !seen_in++) {print; next}
+                if (egf && $0==egress && !seen_out++) {print; next}
+                exit 1
+            }
+            $0 ~ ("table\\((" src "|" dst ")[,)]") ||
+            $0 ~ ("lookup [^ ]+ (" src "|" dst ")( |$)") {exit 1}
+            END {if (seen_out && !seen_in) exit 1}
+        ' "$work/ipfw.rules" > "$work/slot" || {
+            if [[ $? == 3 ]]; then die 'remove old ipfw outbound rule explicitly first'; fi
+            die 'ipfw rule number or table already in use'
+        }
+        for table in "${tables[@]}"; do
+            if ipfw table "$table" info > "$work/ipfw.info" 2>/dev/null; then
+                refs=$(grep -Fc "table($table)" "$work/slot") || die 'ipfw table exists without matching feed rules'
+                awk -v expected="$refs" '$1=="references:" && $2+0!=expected {exit 1}' "$work/ipfw.info" || die 'ipfw table has other references'
+            else
+                missing="$missing $table "
+            fi
+        done
+    fi
+    for table in "${tables[@]}"; do
+        stage="as_$$_$RANDOM"
+        [[ $stage != "$name" && $stage != "$dst" ]] || die 'ipfw staging name collision'
+        if [[ $table == "$name" ]]; then entries=$1; else entries=$out; fi
+        if (( DRY_RUN )); then
+            printf 'ipfw table %s create type addr\n' "$stage"
+            awk -v t="$stage" '{print "ipfw table",t,"add",$0}' "$entries"
+            printf 'ipfw table %s swap %s\nipfw table %s destroy\n' "$stage" "$table" "$stage"
+        else
+            if [[ $missing == *" $table "* ]]; then
+                ipfw table "$table" create type addr || die 'cannot create ipfw table'
+            fi
+            ipfw table "$stage" create type addr || die 'cannot create ipfw staging table'
+            while IFS= read -r addr; do
+                if ! ipfw table "$stage" add "$addr" >/dev/null; then
+                    ipfw table "$stage" destroy; die 'failed to prepare ipfw table'
+                fi
+            done < "$entries"
+            if ! ipfw table "$stage" swap "$table"; then
+                ipfw table "$stage" destroy; die 'ipfw swap failed'
+            fi
+            ipfw table "$stage" destroy
+        fi
+    done
     if (( DRY_RUN )); then
-        printf 'ipfw table %s create type addr\n' "$stage"
-        awk -v t="$stage" '{print "ipfw table",t,"add",$0}' "$1"
-        printf 'ipfw table %s swap %s\nipfw table %s destroy\n' "$stage" "$name" "$stage"
         printf '# if absent: ipfw -q add %s %s\n' "$num" "$inbound"
         if (( EGF )); then printf '# if absent: ipfw -q add %s %s\n' "$num" "$outbound"; fi
         return
     fi
-    # Numbers are not unique on FreeBSD. Never remove rules by number.
-    ipfw list > "$work/ipfw.rules"
-    awk -v n="$num" '$1+0==n { $1=""; sub(/^ /,""); print }' "$work/ipfw.rules" > "$work/slot"
-    if [[ -s $work/slot ]]; then
-        grep -Fxq "$inbound" "$work/slot" || die 'ipfw rule number already in use'
-        if (( ! EGF )) && grep -Fxq "$outbound" "$work/slot"; then die 'remove old ipfw outbound rule explicitly first'; fi
-    fi
-    if ! ipfw table "$name" info >/dev/null 2>&1; then
-        ipfw table "$name" create type addr
-    elif [[ ! -s $work/slot ]]; then
-        die 'ipfw table exists without matching feed rules'
-    fi
-    ipfw table "$stage" create type addr
-    while IFS= read -r addr; do
-        if ! ipfw table "$stage" add "$addr" >/dev/null; then
-            ipfw table "$stage" destroy; die 'failed to prepare ipfw table'
-        fi
-    done < "$1"
-    if ! ipfw table "$stage" swap "$name"; then
-        ipfw table "$stage" destroy; die 'ipfw swap failed'
-    fi
-    ipfw table "$stage" destroy
     if [[ ! -s $work/slot ]]; then ipfw -q add "$num" deny ip from "table($name)" to any in; fi
     if (( EGF )) && ! grep -Fxq "$outbound" "$work/slot"; then
-        ipfw -q add "$num" deny ip from any to "table($name)" out
+        ipfw -q add "$num" deny ip from any to "table($dst)" out
     fi
 }
 
 refresh() {
     case $FIREWALL_BACKEND in
-        nft) nft_sync "$1" ;;
-        iptables) xt_sync "$1" ;;
+        nft) nft_sync "$@" ;;
+        iptables) xt_sync "$@" ;;
         firewalld|ufw)
             canonical_networks "$1" > "$work/canonical"
-            if [[ $FIREWALL_BACKEND == ufw ]]; then ufw_sync "$work/canonical"; else zone_sync "$work/canonical"; fi ;;
-        pf) pf_sync "$1" ;;
-        ipfw) ipfw_sync "$1" ;;
-        csf) csf_sync "$1" ;;
+            canonical_networks "${2:-$1}" > "$work/egress"
+            if [[ $FIREWALL_BACKEND == ufw ]]; then ufw_sync "$work/canonical" "$work/egress"; else zone_sync "$work/canonical" "$work/egress"; fi ;;
+        pf) pf_sync "$@" ;;
+        ipfw) ipfw_sync "$@" ;;
+        csf) csf_sync "$@" ;;
         *) die 'no firewall selected' ;;
     esac
 }
@@ -692,7 +924,12 @@ preview() {
         printf 'AUTOSECURE DRY RUN\ngenerated_at: %s\nbackend: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$FIREWALL_BACKEND"
         printf 'entries_total: %s\nentries_v4: %s\nentries_v6: %s\n' "$total" "$v4" "$v6"
         printf 'rule_position: %s\nipv6_enable: %s\nipset_enable: %s\negf: %s\n\n' "$RULE_POSITION" "$IPV6_ENABLE" "$IPSET_ENABLE" "$EGF"
-        refresh "$1"
+        if [[ -n ${2:-} ]]; then printf 'outbound_entries: %s\n' "$(awk 'END {print NR}' "$2")"; fi
+        if [[ -s $work/cins ]]; then
+            printf '# CINS report only, not firewall rules\n'
+            awk '{print "# CINS",$0}' "$work/cins"
+        fi
+        refresh "$@"
     } > "$dest"
     notice "Dry-run report written to $dest"
     notice 'No firewall changes were applied.'
@@ -721,6 +958,7 @@ run() {
     _validate_settings
     if (( ! DRY_RUN && EUID != 0 )); then die 'use root for apply or --dry-run for preview'; fi
     command -v curl >/dev/null || command -v wget >/dev/null || die 'install curl or wget'
+    command -v jq >/dev/null || die 'install jq for Spamhaus DROP JSON'
     choose_backend
     if (( ! QUIET )) && [[ -t 2 ]]; then _print_startup_header >&2; fi
     notice "Firewall backend: $FIREWALL_BACKEND"
@@ -733,13 +971,9 @@ run() {
     fi
     work=$(mktemp -d "${TMPDIR:-/tmp}/autosecure.XXXXXXXX")
     collect
-    if (( DRY_RUN )); then preview "$work/list"; return; fi
-    if (( QUIET )); then refresh "$work/list" >/dev/null; else refresh "$work/list"; fi
-    if [[ -s $work/fresh ]]; then
-        pending=$(mktemp "$STATE_DIR/cache.XXXXXXXX")
-        cp "$work/fresh" "$pending"
-        mv -f "$pending" "$STATE_DIR/blocked_ips.txt"; pending=''
-    fi
+    if (( DRY_RUN )); then preview "$work/list" "$work/outbound"; return; fi
+    if (( QUIET )); then refresh "$work/list" "$work/outbound" >/dev/null; else refresh "$work/list" "$work/outbound"; fi
+    publish_cache
     local total v4 v6
     read -r total v4 v6 < <(entry_counts "$work/list")
     notice "[$FIREWALL_BACKEND] Applied feed (entries: total=$total, ipv4=$v4, ipv6=$v6)."

@@ -60,6 +60,12 @@ grep -Fqx -- "--policy=$id rule family=\"ipv6\" destination ipset=\"${id}o6\" dr
 cp "$mock/permanent/"* "$mock/runtime/"
 : > "$mock/log"; zone_sync "$feed"
 if grep -Eq -- '--(add-|remove-|new-)' "$mock/log"; then die 'non-idempotent firewalld'; fi
+echo 192.0.2.1 > "$work/dst"
+zone_sync "$feed" "$work/dst"
+for mode in runtime permanent; do
+    cmp "$work/dst" "$mock/$mode/${id}o4.set"
+    [[ -s $mock/$mode/${id}i6.set && ! -s $mock/$mode/${id}o6.set ]]
+done
 EGF=0; echo 198.51.100.0/24 > "$feed"; zone_sync "$feed"
 for mode in runtime permanent; do
     cmp "$feed" "$mock/$mode/${id}i4.set"
@@ -91,3 +97,13 @@ printf '%s\n' '--force delete 5' '--force delete 2' "prepend deny out to 192.0.2
 if (ufw_sync "$feed") 2> "$work/error"; then die 'expected numbering guard'; fi
 grep -q 'numbering changed' "$work/error"; [[ ! -s $mock/changes ]]
 echo 'PASS tagged-only UFW expiration, IPv6 /32 preservation, duplicate/manual protection and numbering guard'
+
+rm "$mock/race"
+: > "$mock/changes"
+ufw_sync "$feed" "$work/dst"
+if grep -q 'deny out to 2001:' "$mock/changes"; then exit 1; fi
+: > "$work/dst"
+: > "$mock/changes"
+ufw_sync "$feed" "$work/dst"
+if grep -q 'deny out to' "$mock/changes"; then exit 1; fi
+echo 'PASS separate ingress and egress for UFW and firewalld'

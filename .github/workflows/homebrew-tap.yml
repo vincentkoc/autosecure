@@ -76,6 +76,7 @@ jobs:
             version "${VERSION}"
 
             depends_on "bash"
+            depends_on "jq"
 
             def install
               bin.install "autosecure.sh" => "autosecure"

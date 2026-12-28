@@ -23,6 +23,8 @@ contents:
     dst: /usr/share/man/man8/autosecure.8
 depends:
   - bash
+  - curl
+  - jq
   - iptables
 overrides:
   apk:
@@ -30,5 +32,6 @@ overrides:
       - bash
       - ca-certificates
       - curl
+      - jq
       - gawk
       - nftables
