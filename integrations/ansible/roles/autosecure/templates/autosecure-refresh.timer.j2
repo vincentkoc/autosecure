@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh AutoSecure after startup and every twelve hours
+
+[Timer]
+OnActiveSec=5min
+OnUnitActiveSec=12h
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

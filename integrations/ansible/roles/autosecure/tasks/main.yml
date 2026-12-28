@@ -1,0 +1,37 @@
+---
+- name: Require explicit boolean switches
+  ansible.builtin.assert:
+    that:
+      - autosecure_enabled is boolean
+      - autosecure_apply is boolean
+      - not autosecure_apply or autosecure_enabled
+
+- name: Preview the selected policy before scheduling it
+  when: autosecure_enabled is true
+  block:
+    - name: Require a supported host, explicit firewall and literal exceptions path
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['distribution'] in ['Debian', 'Ubuntu']
+          - ansible_facts['service_mgr'] == 'systemd'
+          - autosecure_backend in ['ufw', 'nft', 'iptables', 'firewalld']
+          - autosecure_exceptions_file is match('^/[a-zA-Z0-9_./-]+\Z')
+
+    - name: Validate feeds and exceptions without retaining a report or changing policy
+      ansible.builtin.script: '{{ autosecure_source | quote }} --dry-run -o /dev/null'
+      environment:
+        AUTOSECURE_FIREWALL_BACKEND: '{{ autosecure_backend }}'
+        AUTOSECURE_EXCEPTIONS_FILE: '{{ autosecure_exceptions_file }}'
+      check_mode: false
+      changed_when: false
+      register: autosecure_preview
+
+    - name: Show feed diagnostics
+      ansible.builtin.debug:
+        msg: '{{ autosecure_preview.stderr_lines + autosecure_preview.stdout_lines }}'
+
+    - name: Schedule live updates only after explicit approval outside check mode
+      ansible.builtin.include_tasks: apply.yml
+      when:
+        - autosecure_apply is true
+        - not ansible_check_mode
