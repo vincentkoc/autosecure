@@ -1,0 +1,50 @@
+---
+- name: Require the selected firewall tooling, never install it
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/which
+      - "{{ 'firewall-cmd' if autosecure_backend == 'firewalld' else autosecure_backend }}"
+  changed_when: false
+
+- name: Inspect the existing exceptions file without following symlinks
+  ansible.builtin.stat:
+    path: '{{ autosecure_exceptions_file }}'
+    follow: false
+  register: autosecure_exceptions
+
+- name: Require a root-owned regular file without group or other write access
+  ansible.builtin.assert:
+    that:
+      - autosecure_exceptions.stat.isreg | default(false)
+      - autosecure_exceptions.stat.uid == 0
+      - autosecure_exceptions.stat.mode is match('^[0-7]{2}[0145][0145]$')
+
+- name: Require at least one uncommented management exception before enabling refresh
+  ansible.builtin.command:
+    argv: [/usr/bin/grep, -qE, '^[[:space:]]*[^#[:space:]]', '{{ autosecure_exceptions_file }}']
+  changed_when: false
+
+- name: Install a dedicated copy of the previewed CLI
+  ansible.builtin.copy:
+    src: '{{ autosecure_source }}'
+    dest: /usr/local/sbin/autosecure-ansible
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Install the refresh units
+  ansible.builtin.template:
+    src: 'autosecure-refresh.{{ item }}.j2'
+    dest: '/etc/systemd/system/autosecure-refresh.{{ item }}'
+    owner: root
+    group: root
+    mode: '0644'
+  loop: [service, timer]
+  register: autosecure_units
+
+- name: Enable scheduled refresh without restarting an unchanged timer
+  ansible.builtin.systemd_service:
+    name: autosecure-refresh.timer
+    daemon_reload: '{{ autosecure_units.changed }}'
+    enabled: true
+    state: started

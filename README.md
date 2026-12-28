@@ -246,6 +246,7 @@ AUTOSECURE_FIREWALL_BACKEND=firewalld autosecure -n
 Use **one** refresh schedule per machine. These integrations use the CLI from a pinned checkout, not the v3.0.0 packages.
 
 - [NixOS with nftables](integrations/nixos/README.md): import `services.autosecure` and opt in to boot and daily updates. The module rejects full ruleset flushes.
+- [Ansible on Debian and Ubuntu](integrations/ansible/README.md): preview against an existing firewall, then opt in to a timer. Includes an optional DevSec hardening example.
 
 ### Scheduled Updates via Cron
 

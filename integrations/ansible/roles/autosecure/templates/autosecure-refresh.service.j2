@@ -1,0 +1,12 @@
+[Unit]
+Description=Refresh AutoSecure reputation feeds
+Wants=network-online.target
+After=network-online.target nftables.service ufw.service firewalld.service netfilter-persistent.service
+
+[Service]
+Type=oneshot
+UMask=0077
+Environment=AUTOSECURE_FIREWALL_BACKEND={{ autosecure_backend }}
+Environment=AUTOSECURE_EXCEPTIONS_FILE={{ autosecure_exceptions_file }}
+ExecStartPre=/usr/bin/grep -qE "^[[:space:]]*[^#[:space:]]" {{ autosecure_exceptions_file }}
+ExecStart=/usr/local/sbin/autosecure-ansible

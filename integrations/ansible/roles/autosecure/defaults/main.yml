@@ -1,0 +1,7 @@
+---
+autosecure_enabled: false
+autosecure_apply: false
+autosecure_backend: ''
+autosecure_exceptions_file: /etc/autosecure/exceptions
+# A trusted controller-side file, never a download URL.
+autosecure_source: '{{ role_path }}/../../../../autosecure.sh'
