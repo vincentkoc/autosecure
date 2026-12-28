@@ -4,13 +4,13 @@ TAG ?=
 
 validate:
 	@for script in autosecure.sh tests/*.sh; do bash -n "$$script" || exit 1; done
-	shellcheck autosecure.sh tests/*.sh
+	shellcheck autosecure.sh scripts/check-feed.sh tests/*.sh
 	$(MAKE) test
 	bash tests/test_urls.sh
 
 test:
 	python3 -B tests/test_cloudsmith.py
-	@for suite in parsing cache feeds policy history nft nft_services xt xt_direction zones bsd_direction; do bash tests/test_$$suite.sh || exit 1; done
+	@for suite in parsing publisher cache feeds policy history nft nft_services xt xt_direction zones bsd_direction; do bash tests/test_$$suite.sh || exit 1; done
 
 test-urls:
 	bash tests/test_urls.sh
