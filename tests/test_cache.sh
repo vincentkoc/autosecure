@@ -22,7 +22,9 @@ echo 'PASS: valid family selection, read-only preview, cache fallback and invali
 
 # Keep status on stderr so shell users can capture just the preview path.
 _print_help > "$work/help"
-grep -Fq '🔑 autosecure - made with love by Vincent Koc' "$work/help"
+[[ $(sed -n '4p' "$work/help") == 'Automatically block malicious IPs using public threat feeds' ]]
+[[ $(sed -n '5p' "$work/help") == '🔑 made with love by Vincent Koc' ]]
+if grep -Fq $'\033' "$work/help"; then exit 1; fi
 grep -Fq 'AUTOSECURE_FIREWALL_BACKEND=' "$work/help"
 FIREWALL_BACKEND=nft DRY_RUN_OUTPUT=$work/report IPV6_ENABLE=1
 printf '# comment\n192.0.2.3\n192.0.2.3\n2001:db8::1\ninvalid\n' > "$work/stub"

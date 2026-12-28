@@ -1,7 +1,8 @@
 <h1 align="center">🔑 Autosecure</h1>
 
 <p align="center">
-  <strong>Automatic IP blocking from public threat feeds and blocklists for Linux, macOS and BSD.</strong>
+  <strong>Automatically block malicious IPs using public threat feeds</strong><br>
+  Linux · macOS · BSD
 </p>
 
 <p align="center">
