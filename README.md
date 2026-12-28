@@ -241,6 +241,12 @@ AUTOSECURE_FIREWALL_BACKEND=firewalld autosecure -n
 
 </details>
 
+### Managed servers
+
+Use **one** refresh schedule per machine. These integrations use the CLI from a pinned checkout, not the v3.0.0 packages.
+
+- [NixOS with nftables](integrations/nixos/README.md): import `services.autosecure` and opt in to boot and daily updates. The module rejects full ruleset flushes.
+
 ### Scheduled Updates via Cron
 
 After a successful manual run, use `sudo crontab -e` and pick the example for your installation. These run at 3 am each day. Keep any custom table name you used during migration.
