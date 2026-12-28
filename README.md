@@ -184,6 +184,8 @@ A preview does not probe existing firewall objects, modify the cache or run fire
 
 ## Why was an IP blocked?
 
+For a read-only agent workflow, see the [Autosecure skill](skills/autosecure/SKILL.md). It explains feed matches and refresh health without applying rules. These inspection commands require a build newer than v3.0.0.
+
 After a successful refresh, use the same account and configuration that run your scheduled job:
 
 ```sh
