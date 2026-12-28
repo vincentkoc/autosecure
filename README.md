@@ -5,10 +5,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/vincentkoc/autosecure/actions/workflows/validation.yml"><img src="https://github.com/vincentkoc/autosecure/actions/workflows/validation.yml/badge.svg" alt="Validation"></a>
-  <a href="https://github.com/vincentkoc/autosecure/releases"><img src="https://img.shields.io/github/v/release/vincentkoc/autosecure" alt="Release"></a>
-  <a href="https://github.com/vincentkoc/autosecure/blob/master/LICENSE.md"><img src="https://img.shields.io/github/license/vincentkoc/autosecure" alt="License"></a>
-  <img src="https://img.shields.io/badge/platform-linux%20%7C%20macOS-blue" alt="Platform">
+  <a href="https://github.com/vincentkoc/autosecure/releases/latest"><img src="https://img.shields.io/github/v/release/vincentkoc/autosecure?color=2563eb" alt="Latest release"></a>
+  <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-MIT-15803d" alt="License: MIT"></a>
+  <a href="#install-autosecure-package"><img src="https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20BSD-475569" alt="Linux, macOS and BSD"></a>
+  <a href="#what-you-get"><img src="https://img.shields.io/badge/blocklists-8-0f766e" alt="8 built-in blocklists"></a>
+  <a href="#configuration"><img src="https://img.shields.io/badge/firewalls-7-7c3aed" alt="7 firewall backends"></a>
 </p>
 
 <p align="center">
@@ -19,7 +20,7 @@
 
 Threat feeds and blocklists are useful, but manually translating them into firewall rules is repetitive and fragile. Autosecure handles downloading, parsing, validation and rule refreshes in one script. It supports `iptables`, `firewalld`, `ufw`, `nft`, `csf`, `pf` (macOS, OpenBSD and FreeBSD) and `ipfw` (FreeBSD).
 
-I started with [David Cowgill’s Spamhaus script](https://github.com/cowgill/spamhaus) and the work of its contributors. The original script hasn’t had a commit in over 10 years. I’ve since extended Autosecure beyond that first script and rewritten it to support more feeds and firewalls.
+I include eight feeds from some of the world’s most popular IP blocklists, like Spamhaus DROP, DShield and IPsum. You can also add your own HTTPS lists with `AUTOSECURE_EXTRA_FEEDS`.
 
 I wanted something lightweight I could set up once and let cron run every day. Autosecure manages its own blocklist, so it’s designed to leave your existing firewall rules alone. Preview the rules, check the first run, then set it and forget it.
 
