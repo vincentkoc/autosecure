@@ -132,6 +132,16 @@ Reserve the names below. Do not store manual bans or third-party decisions in fe
 2. To stage a replacement alongside old rules, use a distinct unused name, e.g. `sudo NFT_TABLE=autosecure_feeds AUTOSECURE_FIREWALL_BACKEND=nft autosecure`. Verify its hooks and contents with `sudo nft list table inet autosecure_feeds` and repeat the refresh.
 3. Keep that same `NFT_TABLE` setting in cron. Retire only verified legacy rules and sets through your firewall manager. Old rules remain effective until retired. Do not delete a shared table or flush the ruleset.
 
+## Optional: run alongside CrowdSec
+
+AutoSecure refreshes public IP feeds on a schedule. [CrowdSec](https://docs.crowdsec.net/u/bouncers/firewall/) can act between refreshes using local logs and time-limited decisions. **Neither product needs write access to the other's lists.** AutoSecure does not install, query or configure CrowdSec, and needs no API key.
+
+1. Pin `AUTOSECURE_FIREWALL_BACKEND=nft` for the feed job. Keep the `inet autosecure` feed sets reserved for AutoSecure.
+2. If you already run the CrowdSec firewall bouncer, leave it in managed mode with its own tables (typically `ip crowdsec` and `ip6 crowdsec6`). If using [set-only mode](https://docs.crowdsec.net/u/bouncers/firewall/#set-only--nftables), provision separate timeout sets and hooks using CrowdSec's instructions. Never point the bouncer at `as_src4`, `as_dst4`, `as_src6` or `as_dst6`.
+3. Check `sudo cscli decisions list`, `sudo nft list tables` and `sudo nft list table inet autosecure` before and after a normal refresh. The bouncer's tables and timeouts should remain independent. A shared address stays blocked until **both** sources clear it. Do not append expiring decisions to the feed cache.
+
+For example, a web-log scenario can issue a temporary decision for activity not seen on yesterday's lists. Behind a CDN, enforce verified client decisions at a compatible reverse proxy rather than blocking the shared proxy IP at the origin. An IP feed does not identify an AI framework or stop misuse of a valid account.
+
 ## License and history
 
 The replacement runtime and project-owned material in this revision use the [MIT license](LICENSE.md). Earlier releases retain their original licenses, including [the previous GPLv3 source](https://github.com/vincentkoc/autosecure/tree/9126a12d43b238fabe09b5a9580ad71e080d9f16). The project grew from [David Cowgill's spamhaus script](https://github.com/cowgill/spamhaus); historical contributors include David Cowgill, Volkan, Anasxrt and 0xh3xa. This release replaces the historical implementation rather than granting new rights to their contributions. External feed data, tools and the attributed Contributor Covenant retain their own terms.
