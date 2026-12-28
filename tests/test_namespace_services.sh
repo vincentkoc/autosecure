@@ -1,24 +1,9 @@
 #!/usr/bin/env bash
-# Run ONLY in a fresh network namespace, never against the host firewall.
+# Manual only: see docs/manual-tests.md for the required isolation.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-self=$(readlink /proc/self/ns/net)
-if init=$(readlink /proc/1/ns/net); then
-    [[ -n $self && -n $init && $self != "$init" ]] || exit 1
-fi
-# Rootless Podman may not read PID 1's namespace symlink. Linux exposes
-# the same proc net/dev inode to all processes in a given net namespace.
-self_dev=$(stat -Lc '%d:%i' /proc/self/net/dev)
-init_dev=$(stat -Lc '%d:%i' /proc/1/net/dev)
-[[ -n $self_dev && -n $init_dev && $self_dev != "$init_dev" ]] || exit 1
-[[ $(awk 'NR>2 {print $1}' /proc/self/net/dev) == lo: ]] || exit 1
-tables=$(nft list tables)
-[[ -z $tables ]] || exit 1
-source ./autosecure.sh
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-NFT_TABLE=autosecure_services_ci
-EGF=1
+source tests/test_namespace_common.sh
+NFT_TABLE=autosecure_services_test
 nft create table inet "$NFT_TABLE"
 nft "create set inet $NFT_TABLE unrelated { type ipv4_addr; }"
 nft "add element inet $NFT_TABLE unrelated { 203.0.113.88 }"
@@ -59,8 +44,7 @@ done
 : > "$work/ssh"
 : > "$work/out"
 nft_plan "$work/in" refresh "$work/out" 'ssh web' > "$work/bad"
-echo "flush set inet $NFT_TABLE missing" >> "$work/bad"
-if nft -f "$work/bad" 2> "$work/error"; then exit 1; fi
+reject_batch "$work/bad"
 dump | cmp - "$work/active"
 sync_feeds
 dump > "$work/web-only"
