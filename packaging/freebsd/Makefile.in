@@ -5,7 +5,7 @@ CATEGORIES=	security
 MASTER_SITES=	https://github.com/vincentkoc/autosecure/releases/download/v${DISTVERSION}/
 
 MAINTAINER=	vincentkoc@ieee.org
-COMMENT=	Refresh firewall blocklists from threat feeds
+COMMENT=	Download IP blocklists and apply them to your local firewall
 WWW=		https://github.com/vincentkoc/autosecure
 
 LICENSE=	MIT

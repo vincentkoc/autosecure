@@ -26,7 +26,7 @@ stdenvNoCC.mkDerivation rec {
     "$out/bin/autosecure" --version | grep -Fx 'autosecure ${version}'
   '';
   meta = {
-    description = "Refresh firewall blocklists from threat feeds";
+    description = "Download IP blocklists and apply them to your local firewall";
     homepage = "https://github.com/vincentkoc/autosecure";
     license = lib.licenses.mit;
     platforms = lib.platforms.linux;
