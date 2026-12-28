@@ -68,11 +68,11 @@ jobs:
           mkdir -p Formula
           cat > Formula/autosecure.rb <<EOF
           class Autosecure < Formula
-            desc "Block known bad IPs from threat feeds using iptables"
+            desc "Block known bad IPs from threat feeds using the local firewall"
             homepage "https://github.com/${SOURCE_REPO}"
             url "${TARBALL_URL}"
             sha256 "${SHA256}"
-            license "GPL-3.0"
+            license "MIT"
             version "${VERSION}"
 
             depends_on "bash"
