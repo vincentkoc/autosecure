@@ -13,7 +13,8 @@ LICENSE_FILE=	${WRKSRC}/LICENSE.md
 
 RUN_DEPENDS=	bash:shells/bash \
 		curl:ftp/curl \
-		jq:textproc/jq
+		jq:textproc/jq \
+		python3:lang/python3
 
 USES=		shebangfix
 SHEBANG_FILES=	autosecure.sh

@@ -152,9 +152,27 @@ If you want to discover more sources, see: [threatfeeds.io](https://threatfeeds.
 
 </details>
 
+## Exceptions and feed safety
+
+Put one IP or network per line in `/etc/autosecure/exceptions` (optional), or set `AUTOSECURE_EXCEPTIONS_FILE` to a trusted regular file. Keep it writable only by the administrator. Use the same configuration for cron and previews.
+
+```text
+192.0.2.7              # admin IP
+2001:db8:12::/48       # VPN
+```
+
+The next refresh subtracts these addresses even inside larger blocks. This never inserts an allow rule or changes another firewall policy. Invalid entries, host bits on a CIDR, default routes and missing explicitly configured files stop the update. Networks are combined separately for inbound, outbound, SSH and web. Report-only CINS stays unchanged.
+
+<details>
+<summary>When is a feed rejected?</summary>
+
+After merging overlaps, each source must have no network wider than IPv4 `/10` or IPv6 `/20` and cover at most the equivalent of a `/6` or `/16` respectively. Against an unexpired cache, growth beyond eight times the previous address count (floor 256) or a drop below one eighth of at least 256 addresses is rejected per family. A rejected update uses the validated, unexpired copy without extending its lifetime; otherwise that source is skipped. Review the log before relying on a changed custom feed.
+
+</details>
+
 ## Preview and refresh
 
-Use Bash, awk, jq for Spamhaus JSON, a current curl or wget, and the CLI for your selected firewall. Firewalld and UFW also use the Python 3 standard library to combine overlapping networks. Use trusted HTTPS feeds only. Read each provider's terms before redistributing its data.
+Use Bash, awk, jq for Spamhaus JSON, a current curl or wget, and the CLI for your selected firewall. All backends require Python 3 (standard library only) to check and combine networks. Use trusted HTTPS feeds only. Read each provider's terms before redistributing its data.
 
 ```bash
 AUTOSECURE_FIREWALL_BACKEND=nft autosecure --dry-run -o ./feed-preview
