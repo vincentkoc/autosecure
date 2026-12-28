@@ -6,17 +6,16 @@
 
 Keep repository verification enabled. The Cloudsmith GPG fingerprint for this repository is `5340B8FDB5A098F113B2546CCB49AEAA2BF40784`. Use APT's signed index for Debian/Ubuntu, and the embedded RPM signature for DNF. Cloudsmith can change package bytes when it signs them; a GitHub RPM checksum or detached signature is not a substitute for `rpmkeys --checksig` on the repository RPM.
 
-Alpine uses a separate [repository RSA key](https://dl.cloudsmith.io/public/vincentkoc/autosecure/rsa.C618433BF17CDB64.key), SHA-256 `68d326ae069adfcddb987278d20b347904bc9a985c196d8548ebf6d8b2666125`. Check the key against this digest before configuring [the Alpine repository](https://docs.cloudsmith.com/formats/alpine-repository). The signed repository APK should install **without** `--allow-untrusted`. The v3.0.0 APK attached directly to GitHub does not carry the repository signature.
+Alpine uses a separate [repository RSA key](https://dl.cloudsmith.io/public/vincentkoc/autosecure/rsa.C618433BF17CDB64.key), SHA-256 `68d326ae069adfcddb987278d20b347904bc9a985c196d8548ebf6d8b2666125`. The v3.0.0 repository indexes pass signature verification, but apk-tools 3.0.5 reports zero packages for both `v3.23` and `any-version`. The standalone APK has no embedded signature. Do not disable repository verification. For a manual download, check `autosecure-3.0.0-r0.apk` against the signed checksum file below before following the [local APK instructions](../README.md#install-autosecure-package).
 
 ## FreeBSD and other source downloads
 
-[Raw](https://docs.cloudsmith.com/formats/raw-repository) is optional and requires a compatible Cloudsmith plan. It signs files, **not** a FreeBSD `pkg` repository. If the version is published there, verify both the port and the source before building the port. In an empty directory with GnuPG installed:
+Cloudsmith hosts a signed **port archive and source tarball**, not a FreeBSD `pkg` repository. For v3.0.0, verify the signature on the checksum file, then check both archives before extracting anything. In an empty directory on FreeBSD with GnuPG and a current Ports tree:
 
 ```sh
 set -eu
-version=3.0.0
 repo=https://dl.cloudsmith.io/public/vincentkoc/autosecure
-base="$repo/raw/versions/$version"
+base="$repo/raw/versions/3.0.0"
 export GNUPGHOME=$(mktemp -d)
 trap 'rm -rf "$GNUPGHOME"' EXIT
 fetch -o repo.asc "$repo/gpg.key"
@@ -24,33 +23,35 @@ gpg --batch --import repo.asc
 fpr=5340B8FDB5A098F113B2546CCB49AEAA2BF40784
 gpg --batch --export "$fpr" > repo.gpg
 test -s repo.gpg
-for file in "freebsd-port-v$version.tar.gz" "autosecure-v$version.tar.gz"; do
+fetch -o sha256sums.txt "$base/sha256sums.txt"
+fetch -o sums.asc "$repo/MtJFFkM5rnAe/gpg.0LEciyFKvDLD.asc"
+gpgv --keyring "$PWD/repo.gpg" sums.asc sha256sums.txt
+for file in freebsd-port-v3.0.0.tar.gz autosecure-v3.0.0.tar.gz; do
   fetch -o "$file" "$base/$file"
-  fetch -o "$file.asc" "$base/$file.asc"
-  gpgv --keyring "$PWD/repo.gpg" "$file.asc" "$file"
+  expected=$(awk -v file="$file" '$2 == file {print $1}' sha256sums.txt)
+  test "$(sha256 -q "$file")" = "$expected"
 done
-tar -xzf "freebsd-port-v$version.tar.gz"
+tar -xzf freebsd-port-v3.0.0.tar.gz
 make -C autosecure DISTDIR="$PWD" checksum package
 ```
 
-The port uses `distinfo` to check the source archive again. Build on a FreeBSD host with a current Ports tree. This is not an official FreeBSD Ports submission. If Raw is unavailable, use the [release verification instructions](../README.md#install-autosecure-package) rather than skipping verification.
+The port checks the source again with `distinfo`. For other versions, get the checksum file’s `signature_url` from [Cloudsmith package metadata](https://api.cloudsmith.io/v1/packages/vincentkoc/autosecure/?query=name%3Asha256sums.txt). Appending `.asc` to a Raw download URL does not work. Never reuse the v3.0.0 signature for another release.
 
 ## Nix on Linux
 
-The [Nix binary cache](https://docs.cloudsmith.com/formats/nix-repository) signs store paths with its own Ed25519 key, not the GPG key above. It does **not** authenticate the `.nix` recipe. First authenticate the recipe using the release checksums or its Raw signature. Use `packaging/release.nix` from the trusted publisher revision to select the same nixpkgs as the build. Get the `name:base64` **public** key from Cloudsmith repository **Settings → Key management → Artifact signing** via a trusted channel. Never use a key supplied only by the download being verified.
+For **v3.0.0 on x86_64 Linux**, you can fetch the exact store path without building from source. Cloudsmith signs the binary cache with an Ed25519 key, not the GPG key above. Check the public key below against the repository’s [public signing metadata](https://api.cloudsmith.io/v1/repos/vincentkoc/autosecure/ed25519/) (`public_key_wire`) or **Settings → Key management → Artifact signing**. Do not trust a key obtained only from the binary cache.
 
 ```sh
-: "${CLOUDSMITH_NIX_PUBLIC_KEY:?expected repository public key}"
+set -eu
 cache=https://nix.cloudsmith.io/vincentkoc/autosecure
-nix-build packaging/release.nix --argstr recipe "$PWD/autosecure.nix" \
-  --option extra-substituters "$cache" \
-  --option extra-trusted-public-keys "$CLOUDSMITH_NIX_PUBLIC_KEY"
-./result/bin/autosecure --version
-nix store verify --store "$cache" --sigs-needed 1 \
-  --option trusted-public-keys "$CLOUDSMITH_NIX_PUBLIC_KEY" "$(readlink -f result)"
+key='vincentkoc-autosecure-2675:ZIZvVmtJEa+18zw3R/bn2ghwOlpAKiYJlUhgahhiUO0='
+path=/nix/store/kz32wjp4dyrk74zkmdpfkpjwf4lpkwyp-autosecure-3.0.0
+nix store verify --store "$cache" --sigs-needed 1 --option trusted-public-keys "$key" "$path"
+nix copy --from "$cache" --option extra-trusted-public-keys "$key" "$path"
+"$path/bin/autosecure" --version
 ```
 
-Nix may build locally on a cache miss. The final command independently checks the **remote** store with the pinned key. Keep `cache.nixos.org` for dependencies. On multi-user Nix, the administrator must authorize the substituter. No global configuration change is made here.
+Use a trusted Nix account with `nix-command` enabled. These settings apply to the commands only. To build locally instead, authenticate `autosecure.nix` using the signed manifest, then run `nix-build packaging/release.nix --argstr recipe "$PWD/autosecure.nix"` from a trusted checkout. The pinned [nixpkgs revision](https://github.com/NixOS/nixpkgs/tree/90465a9eff07498f9617c2a97f2a048a421ea0e7) contains the build recipes, licenses and source locations for the runtime dependencies. They retain their upstream licenses.
 
 ## Maintainers: publish an existing release
 
@@ -66,7 +67,7 @@ python3 scripts/publish-cloudsmith.py "$tag" dist raw
 python3 scripts/publish-cloudsmith.py "$tag" dist nix
 ```
 
-These commands verify the manifest and payloads, then print the upload plan. `nix` also builds and exports the exact NAR locally. Append `--publish` to **one** command to publish that channel and check the public result. Nix requires `CLOUDSMITH_NIX_PUBLIC_KEY` to verify the returned signature. Raw uses versioned paths and publishes the release checksum file last. Never enable Raw without checking the workspace entitlement.
+These commands verify the manifest and payloads, then print the upload plan. `nix` also builds and exports the exact NAR locally. Append `--publish` to **one** command to publish that channel and check the public result. Hold Alpine until the repository serves a selectable package and the native check passes. Nix requires `CLOUDSMITH_NIX_PUBLIC_KEY` to verify the returned signature. The script uploads the application only. Cloudsmith returns `closure incomplete` until it also holds every runtime reference, even if users have another substituter. Before publishing a new Nix build, review `nix-store -qR "$path"` for that build, verify upstream dependencies with `nix store verify --sigs-needed 1`, and [copy missing runtime references](https://docs.cloudsmith.com/formats/nix-repository) first. Do not mirror the build environment. If the application is already uploaded, finish the missing references and run the remote verification command above instead of re-uploading. Raw uses versioned paths and publishes the release checksum file last. Never enable Raw without checking the workspace entitlement.
 
 The v3.0.0 bootstrap pins the digest of the [already verified manifest](https://github.com/vincentkoc/autosecure/commit/03263d69cde77763c300f9bd5e6384195926cb74); no rebuild or replacement of released files is needed. Later releases require Cosign and a certificate for the exact tag's release workflow. The active release workflow can also verify its own manual `master` run. The release job publishes DEB and RPM when configured, plus stable Raw downloads if `CLOUDSMITH_RAW=true`. Alpine and Nix are separate publisher runs. If Actions is unavailable, the same script works with local Cloudsmith authentication.
 
