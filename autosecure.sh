@@ -18,6 +18,7 @@ IPFW_TABLE=${AUTOSECURE_IPFW_TABLE:-${IPFW_TABLE:-autosecure}}
 IPFW_RULE_NUM=${AUTOSECURE_IPFW_RULE_NUM:-${IPFW_RULE_NUM:-100}}
 PF_ANCHOR=${PF_ANCHOR:-autosecure}
 NFT_TABLE=${NFT_TABLE:-autosecure}
+ROLLBACK=0 DIFF=0 snapshot=''
 DRY_RUN=0 QUIET=0 DRY_RUN_OUTPUT='' work='' lock='' pending=''
 
 die() { printf 'autosecure: %s\n' "$*" >&2; exit 1; }
@@ -60,10 +61,12 @@ _print_help() {
     _print_startup_header
     cat <<'EOF'
 Usage: autosecure.sh [options]
+       autosecure.sh why <ip> | status [--json] | rollback
 
 Options:
   -q              Quiet mode (cron-friendly).
   -n, --dry-run   Generate rules preview only; do not apply firewall changes.
+  --diff          Compare the dry run with the last successful apply.
   -o, --dry-run-output <file>
                   Write preview to this file (implies --dry-run).
   -h, --help      Show this help message and exit.
@@ -341,7 +344,9 @@ cached_source() {
 
 collect() {
     local src name key digest i=0 label collected unique now group
-    local baseline
+    local baseline origin fetched
+    : > "$work/origins"
+    mkdir -p "$work/origins.d"
     load_exceptions
     now=$(date +%s)
     feed_sources > "$work/sources"
@@ -368,16 +373,22 @@ collect() {
         fi
         if fetch_feed "$src" "$work/download" 2> "$work/fetch-error" &&
             parse_source "$name" "$work/download" && check_coverage ${baseline:+compare}; then
+            origin=fresh fetched=$now
             if (( ! DRY_RUN )); then
                 # Keep original metadata, including the DROP date and copyright.
                 { printf '%s\n' "$now"; cat "$work/download"; } > "$work/staged/$key"
             fi
         elif [[ -n $baseline ]] && cached_source "$STATE_DIR/feeds/$key" "$name" && check_coverage; then
+            origin=cache
+            IFS= read -r fetched < "$STATE_DIR/feeds/$key"
             notice "[$i] Download failed or invalid. Using unexpired cache for $label."
         else
+            printf '%s skipped 0\n' "$key" >> "$work/origins"
             notice "[$i] Unavailable or invalid, no usable cache. Skipping $label."
             continue
         fi
+        printf '%s %s %s\n' "$key" "$origin" "$fetched" >> "$work/origins"
+        cp "$work/parsed" "$work/origins.d/$key"
         notice "[$i] Stats: $(<"$work/stats")"
         case $name in
             ssh|web|cins) filter_family "$work/parsed" > "$work/$name" ;;
@@ -408,6 +419,217 @@ collect() {
     fi
     networks compile "$work" || die 'cannot prepare networks; firewall unchanged'
     if [[ -s $work/cins ]]; then notice "CINS report only: $(awk 'END {print NR}' "$work/cins") entries; no CINS rules"; fi
+}
+
+# A single rename publishes both generations. Keep original feed ranges for
+# attribution and the compiled per-scope lists for diff and recovery.
+history_command() {
+    local target=$FIREWALL_BACKEND
+    case $FIREWALL_BACKEND in
+        nft) target=$NFT_TABLE ;;
+        pf) target=$PF_ANCHOR ;;
+        ipfw) target=$IPFW_TABLE:$IPFW_RULE_NUM ;;
+        csf) target=$CSF_DENY_FILE ;;
+    esac
+    python3 -I - "$STATE_DIR" "$work" "$FIREWALL_BACKEND" "$NFT_TABLE" \
+        "$IPV6_ENABLE" "$EGF" "$CACHE_HOURS" "$target" "$@" <<'PYTHON'
+import hashlib
+import ipaddress as ip
+import json
+import sys
+import time
+from pathlib import Path
+
+state, root, backend, table, ipv6, egress, hours, target, action, *args = sys.argv[1:]
+state, root = Path(state), Path(root)
+scopes = {'list': 'inbound', 'outbound': 'outbound', 'ssh': 'tcp/22', 'web': 'tcp/80,443'}
+path = state / 'history.json'
+unconfirmed = (state / 'unconfirmed').exists()
+now = int(time.time())
+
+
+def networks():
+    return {name: (root / name).read_text().splitlines() for name in scopes}
+
+
+def policy():
+    return dict(backend=backend, target=target, table=table if backend == 'nft' else None,
+                ipv6=ipv6 == '1', egress=egress == '1',
+                exceptions=hashlib.sha256((root / 'exceptions').read_bytes()).hexdigest())
+
+
+def record():
+    feeds = []
+    for line in (root / 'origins').read_text().splitlines():
+        key, source, fetched = line.split()
+        entries = [] if source == 'skipped' else (root / 'origins.d' / key).read_text().splitlines()
+        feeds.append(dict(name=key, source=source, fetched_at=int(fetched) or None, entries=entries))
+    return dict(policy=policy(), feeds=feeds, lists=networks(), operation='refresh',
+                exceptions=[s.partition('#')[0].strip() for s in (root / 'exceptions').read_text().splitlines()
+                            if s.partition('#')[0].strip()])
+
+
+def explain(current, value):
+    addr = ip.ip_address(value)
+    if '%' in value:
+        raise ValueError('expected an unscoped IP address')
+    def matches(text):
+        return addr in ip.ip_network(text, strict=False)
+    print('Last applied policy, not a live packet verdict:', current['policy']['backend'])
+    for feed in current['feeds']:
+        name = feed['name']
+        scope = {'cins': 'report only', 'ssh': 'tcp/22', 'web': 'tcp/80,443'}.get(name, 'inbound')
+        if name in ('drop4', 'drop6') and current['policy']['egress']:
+            scope = 'inbound + outbound'
+        elif current['policy']['backend'] == 'csf' and name != 'cins':
+            scope = 'not enforced by CSF'
+        for entry in feed['entries']:
+            if matches(entry):
+                print(f"{name} {entry} [{scope}] {feed['source']} fetched_at={feed['fetched_at']}")
+    for exc in current['exceptions']:
+        if matches(exc):
+            print('Excluded by:', exc)
+    hits = [label for name, label in scopes.items() if any(map(matches, current['lists'][name]))]
+    print('Managed matches:', ', '.join(hits) or 'none')
+    if unconfirmed:
+        print('Warning: a later apply was not confirmed.')
+
+
+def live_state(current):
+    if current['policy']['backend'] != 'nft':
+        return 'unchecked'
+    if not (root / 'live.json').is_file():
+        return 'unverified'
+    objects = json.loads((root / 'live.json').read_text())['nftables']
+    sets = {obj['set']['name']: obj['set'] for obj in objects if 'set' in obj}
+    for name, direction in [('list', 'src'), ('outbound', 'dst'), ('ssh', 'ssh'), ('web', 'web')]:
+        for version in (4, 6):
+            item = sets.get(f'as_{direction}{version}')
+            if not item:
+                if direction in ('src', 'dst') or current['lists'][name]:
+                    return 'drift'
+                continue
+            if item['table'] != current['policy']['table'] or item.get('comment') != 'autosecure:feed:v1':
+                return 'drift'
+            expected = [ip.ip_network(x) for x in current['lists'][name] if (':' in x) == (version == 6)]
+            actual = []
+            for entry in item.get('elem', []):
+                if isinstance(entry, str):
+                    actual.append(ip.ip_network(entry))
+                elif 'prefix' in entry:
+                    prefix = entry['prefix']
+                    actual.append(ip.ip_network((prefix['addr'], prefix['len'])))
+                elif 'range' in entry:
+                    actual.extend(ip.summarize_address_range(*map(ip.ip_address, entry['range'])))
+                else:
+                    return 'unverified'
+            if list(ip.collapse_addresses(actual)) != expected:
+                return 'drift'
+    return 'matches'
+
+
+def restore(current, previous):
+    if not previous or backend != 'nft' or unconfirmed:
+        raise ValueError('need two confirmed nftables updates')
+    if not policy() == current['policy'] == previous['policy']:
+        raise ValueError('backend, table, IPv6, egress or exceptions changed')
+    if live_state(current) != 'matches':
+        raise ValueError('live nftables state differs or cannot be verified')
+    for feed in previous['feeds']:
+        if feed['name'] == 'cins' or (feed['name'] == 'drop6' and ipv6 != '1'):
+            continue
+        stamp = feed['fetched_at']
+        if stamp is not None and not 0 <= now - stamp < int(hours) * 3600:
+            raise ValueError('previous feed outside cache lifetime')
+    for name in scopes:
+        with (root / name).open('w') as dest:
+            for entry in previous['lists'][name]:
+                net = ip.ip_network(entry)
+                if not net.prefixlen or '%' in entry or (net.version == 6 and ipv6 != '1'):
+                    raise ValueError('invalid stored network')
+                print(net.network_address if net.num_addresses == 1 else net, file=dest)
+    previous['operation'] = 'rollback'
+    return previous
+
+
+def show_status(current, previous):
+    result = dict(applied_at=current['applied_at'], operation=current['operation'],
+                  backend=current['policy']['backend'], table=current['policy']['table'],
+                  previous_at=previous and previous['applied_at'], unconfirmed=unconfirmed,
+                  live=live_state(current), counts={scopes[k]: len(v) for k, v in current['lists'].items()},
+                  feeds=[{k: v for k, v in f.items() if k != 'entries'} for f in current['feeds']])
+    if args[0] == 'json':
+        print(json.dumps(result))
+    else:
+        print(f"{result['backend']} {result['operation']} at {result['applied_at']}  live: {result['live']}")
+        if unconfirmed:
+            print('Warning: a later apply was not confirmed.')
+        for feed in result['feeds']:
+            print(feed['name'], feed['source'], feed['fetched_at'] or '-')
+
+
+def diff(current):
+    if (backend, target) != (current['policy']['backend'], current['policy']['target']):
+        raise ValueError('cannot compare different backend targets')
+    print('# Changes since last apply (normalized entries, not individual addresses)')
+    for name, entries in networks().items():
+        old, new = set(current['lists'][name]), set(entries)
+        print(f'# {scopes[name]} +{len(new-old)} -{len(old-new)}')
+        for sign, changes in [('-', old-new), ('+', new-old)]:
+            for net in sorted(changes):
+                print('#', sign, scopes[name], net)
+
+
+def main():
+    current = previous = None
+    if path.exists():
+        data = json.loads(path.read_text())
+        if data['version'] != 1:
+            raise ValueError('unknown history format')
+        current, previous = data['current'], data['previous']
+    if action == 'prepare':
+        candidate = record()
+    elif not current:
+        raise ValueError('no recorded update; run a successful refresh first')
+    elif action == 'restore':
+        candidate = restore(current, previous)
+    elif action == 'why':
+        return explain(current, args[0])
+    elif action == 'status':
+        return show_status(current, previous)
+    elif action == 'diff':
+        return diff(current)
+    else:
+        raise ValueError('unknown history command')
+    candidate['applied_at'] = now
+    print(json.dumps(dict(version=1, current=candidate, previous=current), separators=(',', ':')))
+
+
+try:
+    main()
+except (OSError, ValueError, KeyError, TypeError) as error:
+    sys.exit(f'autosecure: {error}')
+PYTHON
+}
+
+apply_policy() {
+    snapshot=$(mktemp "$STATE_DIR/.history.XXXXXXXX")
+    if (( ROLLBACK )); then
+        load_exceptions
+        probe_nft
+        history_command restore > "$snapshot" || die 'rollback refused; firewall unchanged'
+    else
+        history_command prepare > "$snapshot" || die 'cannot prepare history; firewall unchanged'
+    fi
+    : > "$STATE_DIR/unconfirmed" || die 'cannot mark pending update'
+    if (( QUIET )); then refresh "$work/list" "$work/outbound" >/dev/null; else refresh "$work/list" "$work/outbound"; fi
+    # Conditional callers may suppress Bash errexit; never promote a failed apply.
+    local result=$?
+    (( result == 0 )) || die 'firewall update failed'
+    mv -f "$snapshot" "$STATE_DIR/history.json" || die 'firewall updated but history not recorded'
+    snapshot=''
+    rm -f "$STATE_DIR/unconfirmed"
+    publish_cache
 }
 
 publish_cache() {
@@ -485,12 +707,19 @@ nft_plan() {
     done
 }
 nft_sync() {
-    local nft_action=install name dir family services='' outbound=${2-$1}
+    local nft_action=install services='' outbound=${2-$1}
     if (( DRY_RUN )); then
         printf '# Initial installation (no state probed)\n'; nft_plan "$1" install "$outbound"
         printf '# Subsequent refresh instead of installation\n'; nft_plan "$1" refresh "$outbound"
         return
     fi
+    nft_inspect
+    if (( ROLLBACK )) && [[ $nft_action != refresh ]]; then die 'missing managed nft rules'; fi
+    nft_plan "$1" "$nft_action" "$outbound" "$services" > "$work/transaction"
+    nft -f "$work/transaction" || die 'nft transaction failed'
+}
+nft_inspect() {
+    local name dir family
     nft list tables > "$work/tables" || die 'cannot inspect nft tables'
     if grep -Fxq "table inet $NFT_TABLE" "$work/tables"; then
         nft_action=attach
@@ -525,9 +754,30 @@ nft_sync() {
             done
         fi
     fi
-    nft_plan "$1" "$nft_action" "$outbound" "$services" > "$work/transaction"
-    nft -f "$work/transaction"
 }
+
+# Reuse apply's ownership and hook checks without generating or applying a plan.
+probe_nft() {
+    local nft_action=install services=''
+    nft_inspect
+    [[ $nft_action == refresh ]] || die 'managed nft table missing'
+    nft -j list table inet "$NFT_TABLE" > "$work/live.tmp" || die 'cannot read nft elements'
+    mv "$work/live.tmp" "$work/live.json"
+}
+
+show_status() {
+    local NFT_TABLE=''
+    umask 077
+    trap cleanup EXIT
+    work=$(mktemp -d "${TMPDIR:-/tmp}/autosecure.XXXXXXXX")
+    if [[ -f $STATE_DIR/history.json ]] && command -v nft >/dev/null &&
+        NFT_TABLE=$(jq -er '.current.policy | select(.backend=="nft") | .table' "$STATE_DIR/history.json") &&
+        [[ $NFT_TABLE =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+        (probe_nft) 2>/dev/null || :
+    fi
+    history_command status "$1"
+}
+
 verify_hook() {
     local dirs=src dir v
     if [[ $1 == input ]]; then dirs="src ${3-}"; fi
@@ -1037,6 +1287,7 @@ preview() {
             printf '# CINS report only, not firewall rules\n'
             awk '{print "# CINS",$0}' "$work/cins"
         fi
+        if (( DIFF )); then history_command diff || die 'cannot compare policies'; fi
         refresh "$@"
     } > "$dest"
     notice "Dry-run report written to $dest"
@@ -1045,15 +1296,25 @@ preview() {
     printf '%s\n' "$dest"
 }
 cleanup() {
+    if [[ -n $snapshot ]]; then rm -f -- "$snapshot"; fi
     if [[ -n $pending ]]; then rm -f -- "$pending"; fi
     if [[ -n $work ]]; then rm -rf -- "$work"; fi
     if [[ -n $lock ]]; then rmdir "$lock"; fi
 }
 run() {
+    case ${1:-} in
+        rollback) [[ $# == 1 ]] || die 'usage: autosecure rollback'; ROLLBACK=1; shift ;;
+        why) [[ $# == 2 ]] || die 'usage: autosecure why <ip>'; history_command why "$2"; return ;;
+        status)
+            [[ $# == 1 || ( $# == 2 && $2 == --json ) ]] || die 'usage: autosecure status [--json]'
+            if [[ $# == 2 ]]; then show_status json; else show_status text; fi
+            return ;;
+    esac
     while (( $# )); do
         case $1 in
             -h|--help) _print_help; return ;;
             -V|--version) printf 'autosecure %s\n' "${AUTOSECURE_VERSION:-dev}"; return ;;
+            --diff) DIFF=1 ;;
             -q) QUIET=1 ;;
             -n|--dry-run) DRY_RUN=1 ;;
             -o|--dry-run-output) [[ -n ${2:-} ]] || die 'missing preview path'; DRY_RUN_OUTPUT=$2; DRY_RUN=1; shift ;;
@@ -1064,11 +1325,13 @@ run() {
     export LC_ALL=C
     umask 077
     _validate_settings
+    (( ! DIFF || DRY_RUN )) || die '--diff requires --dry-run'
     if (( ! DRY_RUN && EUID != 0 )); then die 'use root for apply or --dry-run for preview'; fi
-    command -v curl >/dev/null || command -v wget >/dev/null || die 'install curl or wget'
+    (( ROLLBACK )) || command -v curl >/dev/null || command -v wget >/dev/null || die 'install curl or wget'
     command -v python3 >/dev/null || die 'install Python 3 for network processing'
     command -v jq >/dev/null || die 'install jq for Spamhaus DROP JSON'
     choose_backend
+    if (( ROLLBACK )) && [[ $FIREWALL_BACKEND != nft ]]; then die 'rollback requires nft'; fi
     if (( ! QUIET )) && [[ -t 2 ]]; then _print_startup_header >&2; fi
     notice "Firewall backend: $FIREWALL_BACKEND"
     trap cleanup EXIT
@@ -1079,10 +1342,10 @@ run() {
         lock=$STATE_DIR/refresh.lock
     fi
     work=$(mktemp -d "${TMPDIR:-/tmp}/autosecure.XXXXXXXX")
-    collect
+    if (( ! ROLLBACK )); then collect; fi
     if (( DRY_RUN )); then preview "$work/list" "$work/outbound"; return; fi
-    if (( QUIET )); then refresh "$work/list" "$work/outbound" >/dev/null; else refresh "$work/list" "$work/outbound"; fi
-    publish_cache
+    apply_policy
+    if (( ROLLBACK )); then notice "Restored the previous nftables feed sets."; fi
     local total v4 v6
     read -r total v4 v6 < <(entry_counts "$work/list")
     notice "[$FIREWALL_BACKEND] Applied feed (entries: total=$total, ipv4=$v4, ipv6=$v6)."

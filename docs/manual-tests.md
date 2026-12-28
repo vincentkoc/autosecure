@@ -9,12 +9,13 @@ Never run against a host firewall, a shared namespace or a persistent guest.
 
 From the repository root, use an unprivileged account with working rootless
 Podman, `unshare`, `nft`, and (for the third test) `iptables`, `ip6tables`
-and both restore commands. No running firewall service is needed.
+and both restore commands. For the history test install Python 3, jq and curl or wget. No running firewall service is needed.
 
 ```sh
 podman unshare unshare -n -- bash tests/test_namespace.sh
 podman unshare unshare -n -- bash tests/test_namespace_services.sh
 podman unshare unshare -n -- bash tests/test_namespace_iptables.sh
+podman unshare unshare -n -- bash tests/test_namespace_history.sh
 ```
 
 Podman supplies a user namespace; **the second `unshare -n` is essential**.
@@ -25,13 +26,16 @@ filter tables and uses a private lock file. These checks cannot prove exclusive
 use of an arbitrary namespace. Never reuse one or bypass a failed guard.
 The kernel discards the test firewall when the namespace exits.
 
-- Both nft tests validate the refresh plan, append an exclusive create of an
+- The first two nft tests validate the refresh plan, append an exclusive create of an
   existing table, require a kernel `EEXIST` diagnostic and compare the previous
   ruleset after rejection. They also check unrelated objects, direction and
   optional SSH/web set upgrades and withdrawal.
 - The xtables test checks IPv4 and IPv6 restore without ipset, legacy hook
   migration, exact jump deduplication, preservation of conditional jumps and
   unrelated chains, a repeated refresh, and disabling egress.
+
+- The history test applies two fixture generations, explains addresses, compares
+  a read-only preview and verifies rollback, exception changes and live drift.
 
 ## Native guests: snapshot, test, discard
 
