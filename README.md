@@ -220,7 +220,7 @@ Pin a backend on machines with multiple firewall managers. `auto` prefers pf on 
 - `AUTOSECURE_IPSET_ENABLE=0|1` (default: `0`)
 - `AUTOSECURE_OPTIONAL_FEEDS=ssh,web,cins,dshield,binarydefense` (choose any subset; default: none)
 - `AUTOSECURE_CACHE_HOURS=1..168` (default: `48`)
-- `AUTOSECURE_EXTRA_FEEDS=<url1,url2,...>` (inbound only)
+- `AUTOSECURE_EXTRA_FEEDS=<url1,url2,...>` (inbound only) — [publish and validate a list](docs/publishing-feeds.md)
 - `AUTOSECURE_EGF=0|1` (default: `1`)
 - `AUTOSECURE_CSF_DENY_FILE=<path>` (default: `/etc/csf/csf.deny`)
 - `AUTOSECURE_IPFW_TABLE=<name>` (default: `autosecure`)
