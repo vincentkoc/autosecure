@@ -45,9 +45,15 @@ EOF
 }
 
 _print_startup_header() {
-    _print_banner
-    printf '🔑 autosecure - made with love by Vincent Koc\n'
-    printf '\n'
+    if [[ -t 1 && ${TERM:-dumb} != dumb && -z ${NO_COLOR+x} ]]; then
+        printf '\033[32m'
+        _print_banner
+        printf '\033[0m'
+    else
+        _print_banner
+    fi
+    printf 'Automatically block malicious IPs using public threat feeds\n'
+    printf '🔑 made with love by Vincent Koc\n\n'
 }
 
 _print_help() {
