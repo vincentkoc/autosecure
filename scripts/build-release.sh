@@ -14,7 +14,7 @@ name=autosecure-$tag
 mkdir -p "$work/$name/man"
 cp autosecure.sh README.md LICENSE.md "$work/$name/"
 cp man/autosecure.8 "$work/$name/man/"
-tar -czf "$dist/$name.tar.gz" -C "$work" "$name"
+tar --owner=0 --group=0 --numeric-owner -czf "$dist/$name.tar.gz" -C "$work" "$name"
 
 package() {
     local format=$1 arch=$2 filename=$3 bindir=/usr/local/bin
@@ -48,7 +48,7 @@ if [[ $version != *-* ]]; then
         echo "SHA256 ($name.tar.gz) = $hash"
         echo "SIZE ($name.tar.gz) = $(stat -c %s "$archive")"
     } > "$port/distinfo"
-    tar -czf "$dist/freebsd-port-$tag.tar.gz" -C "$work" autosecure
+    tar --owner=0 --group=0 --numeric-owner -czf "$dist/freebsd-port-$tag.tar.gz" -C "$work" autosecure
 fi
 
 # Only release downloads are in this fresh directory. Sign the manifest in CI.

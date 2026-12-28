@@ -116,10 +116,10 @@ jobs:
         if: ${{ env.CLOUDSMITH_ENABLED == '1' }}
         run: |
           set -euo pipefail
-          python3 -m pip install --upgrade pip
-          python3 -m pip install cloudsmith-cli
+          sudo apt-get install -y rpm
+          python3 -m pip install cloudsmith-cli==1.32.3
 
-      - name: Publish APT packages to Cloudsmith
+      - name: Publish and verify signed distribution packages
         if: ${{ env.CLOUDSMITH_ENABLED == '1' }}
         env:
           CLOUDSMITH_API_KEY: ${{ secrets.CLOUDSMITH_API_KEY }}
@@ -127,43 +127,17 @@ jobs:
           CLOUDSMITH_APT_TARGETS: ${{ vars.CLOUDSMITH_APT_TARGETS }}
           CLOUDSMITH_DISTRIBUTION: ${{ vars.CLOUDSMITH_DISTRIBUTION }}
           CLOUDSMITH_RELEASE: ${{ vars.CLOUDSMITH_RELEASE }}
-        run: |
-          set -euo pipefail
-          APT_TARGETS="${CLOUDSMITH_APT_TARGETS:-}"
-
-          # Backward-compatible fallback to legacy single-target vars.
-          if [ -z "${APT_TARGETS}" ]; then
-            if [ -n "${CLOUDSMITH_DISTRIBUTION:-}" ] && [ -n "${CLOUDSMITH_RELEASE:-}" ]; then
-              APT_TARGETS="${CLOUDSMITH_DISTRIBUTION}/${CLOUDSMITH_RELEASE}"
-            else
-              APT_TARGETS="ubuntu/jammy,debian/trixie"
-            fi
-          fi
-
-          for target_path in $(printf '%s' "${APT_TARGETS}" | tr ',' ' '); do
-            [ -z "${target_path}" ] && continue
-            TARGET="${CLOUDSMITH_REPO}/${target_path}"
-            for pkg in dist/*.deb; do
-              cloudsmith push deb "${TARGET}" "${pkg}" --no-wait-for-sync
-            done
-          done
-
-      - name: Publish RPM packages to Cloudsmith
-        if: ${{ env.CLOUDSMITH_ENABLED == '1' }}
-        env:
-          CLOUDSMITH_API_KEY: ${{ secrets.CLOUDSMITH_API_KEY }}
-          CLOUDSMITH_REPO: ${{ env.CLOUDSMITH_REPO_EFFECTIVE }}
           CLOUDSMITH_RPM_DISTRIBUTION: ${{ vars.CLOUDSMITH_RPM_DISTRIBUTION }}
           CLOUDSMITH_RPM_RELEASE: ${{ vars.CLOUDSMITH_RPM_RELEASE }}
+          CLOUDSMITH_RAW: ${{ vars.CLOUDSMITH_RAW }}
         run: |
           set -euo pipefail
-          DISTRO="${CLOUDSMITH_RPM_DISTRIBUTION:-el}"
-          RELEASE="${CLOUDSMITH_RPM_RELEASE:-9}"
-          TARGET="${CLOUDSMITH_REPO}/${DISTRO}/${RELEASE}"
-
-          for pkg in dist/*.rpm; do
-            cloudsmith push rpm "${TARGET}" "${pkg}" --no-wait-for-sync
+          for channel in deb rpm; do
+            python3 scripts/publish-cloudsmith.py "$RELEASE_TAG" dist "$channel" --publish
           done
+          if [[ "$CLOUDSMITH_RAW" == true && "$RELEASE_TAG" != *-* ]]; then
+            python3 scripts/publish-cloudsmith.py "$RELEASE_TAG" dist raw --publish
+          fi
 
       - name: Generate release notes with Release Drafter
         id: drafter

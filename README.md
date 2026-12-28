@@ -35,6 +35,8 @@ I wanted something lightweight I could set up once and let cron run every day. A
 
 ## Install Autosecure Package
 
+[Signed Cloudsmith packages and verification](docs/cloudsmith.md) · [GitHub release downloads](https://github.com/vincentkoc/autosecure/releases/latest). Check the version in your package manager: a GitHub release does not mean the same version has reached every registry.
+
 <details>
 <summary>Homebrew (macOS)</summary>
 
