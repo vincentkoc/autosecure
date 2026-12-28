@@ -182,6 +182,28 @@ sudo AUTOSECURE_FIREWALL_BACKEND=nft autosecure
 
 A preview does not probe existing firewall objects, modify the cache or run firewall commands. It illustrates initial setup and refresh, not an executable script. Without `-o`, the command prints a private temporary report path.
 
+## Why was an IP blocked?
+
+After a successful refresh, use the same account and configuration that run your scheduled job:
+
+```sh
+sudo autosecure why 192.0.2.7
+sudo autosecure status --json
+sudo AUTOSECURE_FIREWALL_BACKEND=nft autosecure --dry-run --diff -o ./next.txt
+```
+
+`why` shows each matching original range, source, fetch time, scope and exception, then the effective matches in the last applied lists. It's not a live packet verdict. `--diff` adds per-scope changes to the preview. Counts are normalized entries, not individual addresses. `status` lists fresh, cached and skipped feeds. Times are Unix seconds. Custom feeds are identified by a URL digest, not by their private URLs.
+
+<details>
+<summary>Live checks and rollback</summary>
+
+- On nftables, `status --json` compares managed sets and checks the expected hooks and ownership. `live` is `matches`, `drift` (different set contents) or `unverified` (for example, missing permissions or hooks). Other backends return `unchecked`. These checks cannot establish what another rule or an existing connection will do.
+- `sudo AUTOSECURE_FIREWALL_BACKEND=nft autosecure rollback` swaps back to the previous successful policy without fetching feeds. Pass the same table, IPv6, egress and exceptions settings. Both versions must be for the same target with unchanged exceptions, the previous enforcement feeds must be within their cache lifetime and the live sets must match the latest record. This restores **all** recorded scopes, including earlier optional service lists. It does not change cron, the feed cache or future refresh settings.
+- Only nftables supports rollback: its managed sets can be restored together in one transaction. A normal refresh can replace the restored policy. Review your configuration before the next scheduled run.
+- `/var/lib/autosecure/history.json` keeps two generations, published only after successful application. Treat it as private state. `unconfirmed: true` means an apply started without a confirmed finish; inspect the firewall and complete a normal refresh before rollback. Older releases have no history; run one successful update for comparisons and two for rollback.
+
+</details>
+
 ## Configuration
 
 Pin a backend on machines with multiple firewall managers. `auto` prefers pf on Darwin/OpenBSD, ipfw on FreeBSD if available, and nft on Linux. `AUTOSECURE_EGF=1` enables destination filtering for Spamhaus DROP only. IPv6 is opt-in; explicitly retire old ip6tables hooks before disabling IPv6 management.

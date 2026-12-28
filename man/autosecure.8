@@ -4,6 +4,9 @@ autosecure \- apply threat-feed IP block rules to local firewall backends
 .SH SYNOPSIS
 .B autosecure.sh
 [\-q] [\-\-dry-run] [\-\-dry-run-output file] [\-\-help] [\-\-version]
+.br
+.B autosecure.sh
+why IP | status [\-\-json] | rollback
 .SH DESCRIPTION
 .B autosecure.sh
 downloads threat-feed blocklists, validates and normalizes CIDRs, then applies
@@ -19,7 +22,25 @@ or
 Spamhaus DROP uses JSON and requires jq. Only DROP is filtered outbound.
 Other default feeds are inbound only. Plain CSF denies support DROP only;
 disabling outbound filtering clears the managed CSF block.
+.SH COMMANDS
+.TP
+.B why IP
+Explain recorded source ranges, exceptions and effective scopes for an IP.
+This is not a live packet verdict.
+.TP
+.B status [\-\-json]
+Show last apply, Unix timestamps and feed/cache states. Live object checks are
+limited to nftables; other backends report unchecked.
+.TP
+.B rollback
+Restore the previous unexpired nftables lists without downloading feeds.
+Requires matching live state, target, IPv6, egress and exception settings.
+Restores all previous scopes; does not change the next scheduled refresh.
 .SH OPTIONS
+.TP
+.B \-\-diff
+Include normalized changes since the last apply in the dry-run report.
+Requires dry run and a recorded update.
 .TP
 .B \-q
 Quiet mode (cron-friendly logging).
@@ -127,6 +148,9 @@ Default:
 .TP
 .B /var/lib/autosecure/blocked_ips.txt
 Snapshot of the general inbound list. Not used to apply rules.
+.TP
+.B /var/lib/autosecure/history.json
+Private current and previous applied policies, including per-source attribution.
 .TP
 .B /var/lib/autosecure/feeds/
 Per-source caches with original download timestamps.
