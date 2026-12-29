@@ -2,7 +2,10 @@
 - name: Require the selected firewall tooling, never install it
   ansible.builtin.command:
     argv:
-      - /usr/bin/which
+      - /bin/sh
+      - -c
+      - 'PATH="$PATH:/usr/sbin:/sbin" command -v "$1" >/dev/null'
+      - _
       - "{{ 'firewall-cmd' if autosecure_backend == 'firewalld' else autosecure_backend }}"
   changed_when: false
 
@@ -21,13 +24,18 @@
 
 - name: Require at least one uncommented management exception before enabling refresh
   ansible.builtin.command:
-    argv: [/usr/bin/grep, -qE, '^[[:space:]]*[^#[:space:]]', '{{ autosecure_exceptions_file }}']
+    argv:
+      - /bin/sh
+      - -c
+      - 'grep -qE "^[[:space:]]*[^#[:space:]]" "$1"'
+      - _
+      - '{{ autosecure_exceptions_file }}'
   changed_when: false
 
 - name: Install a dedicated copy of the previewed CLI
   ansible.builtin.copy:
     src: '{{ autosecure_source }}'
-    dest: /usr/local/sbin/autosecure-ansible
+    dest: '{{ autosecure_install_path }}'
     owner: root
     group: root
     mode: '0755'
@@ -35,7 +43,7 @@
 - name: Install the refresh units
   ansible.builtin.template:
     src: 'autosecure-refresh.{{ item }}.j2'
-    dest: '/etc/systemd/system/autosecure-refresh.{{ item }}'
+    dest: '{{ autosecure_systemd_dir }}/autosecure-refresh.{{ item }}'
     owner: root
     group: root
     mode: '0644'
@@ -48,3 +56,4 @@
     daemon_reload: '{{ autosecure_units.changed }}'
     enabled: true
     state: started
+  when: autosecure_manage_systemd is true

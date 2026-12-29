@@ -9,11 +9,15 @@ installer or a potentially older package. Use a reviewed, pinned checkout.
 ## Prepare one host
 
 - Use Ansible Core 2.19 or newer with gathered facts and privilege escalation.
-  The host needs Bash, Python 3, jq, curl or wget, CA certificates, `which`
-  and an existing active backend: `ufw`, `nft`, `iptables` or `firewalld`.
+  The host needs Bash, Python 3, jq, curl or wget, CA certificates and an
+  existing active backend: `ufw`, `nft`, `iptables` or `firewalld`.
   Specify its **owner** (e.g. `ufw` for UFW, not its underlying nftables).
   There is no auto-detection. The role checks CLI availability on apply, not
   whether a firewall is active or its rules are suitable.
+- Optional role variables mirror the CLI environment: `autosecure_ipv6_enable`
+  (`false`), `autosecure_egf` (`true`), `autosecure_ipset_enable` (`false`),
+  `autosecure_optional_feeds` (`''`), `autosecure_extra_feeds` (`''`), and
+  `autosecure_firewalld_zone` (`public`).
 - Keep console access. Put your actual SSH, bastion, VPN and recovery source
   addresses or networks in `/etc/autosecure/exceptions`, one IP or canonical
   CIDR per line. `#` comments are allowed. Use a root-owned regular file

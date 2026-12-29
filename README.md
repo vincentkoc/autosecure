@@ -87,7 +87,7 @@ cosign verify-blob sha256sums.txt \
 
 Only continue if the signature is valid. Use `sha256sum` (`sha256 -q` on FreeBSD) on each package or recipe and compare its hash and filename with the signed manifest. For manual builds verify the actual workflow ref instead of assuming a tag build.
 
-**Alpine:** [install the signed `3.1.0-r1` package](docs/cloudsmith.md#alpine-linux-310). The APK and index are both signed. Use the versioned repository, not the unsigned `r0` file attached to the GitHub release.
+**Alpine:** [install the signed Alpine package](docs/cloudsmith.md#alpine-linux-310). The APK and index are both signed and served from the versioned Cloudsmith repository.
 
 **Nix on Linux:** [use the signed x86_64 cache](docs/cloudsmith.md#nix-on-linux) or download `autosecure.nix` to build locally. It fetches the exact release archive by SHA-256 and includes the tools for nftables. With `<nixpkgs>` configured:
 
@@ -161,12 +161,12 @@ Put one IP or network per line in `/etc/autosecure/exceptions` (optional), or se
 2001:db8:12::/48       # VPN
 ```
 
-The next refresh subtracts these addresses even inside larger blocks. This never inserts an allow rule or changes another firewall policy. Invalid entries, host bits on a CIDR, default routes and missing explicitly configured files stop the update. Networks are combined separately for inbound, outbound, SSH and web. Report-only CINS stays unchanged.
+The next refresh subtracts these addresses even inside larger blocks. Autosecure also always excludes built-in reserved, loopback, link-local, metadata, multicast, and private ranges (`0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.168.0.0/16`, `224.0.0.0/4`, `240.0.0.0/4`, `::/128`, `::1/128`, `fc00::/7`, `fe80::/10`, `ff00::/8`) so a bad feed cannot lock out localhost or internal addresses. This never inserts an allow rule or changes another firewall policy. Invalid entries, host bits on a CIDR, default routes and missing explicitly configured files stop the update. Networks are combined separately for inbound, outbound, SSH and web. Report-only CINS stays unchanged.
 
 <details>
 <summary>When is a feed rejected?</summary>
 
-After merging overlaps, each source must have no network wider than IPv4 `/10` or IPv6 `/20` and cover at most the equivalent of a `/6` or `/16` respectively. Against an unexpired cache, growth beyond eight times the previous address count (floor 256) or a drop below one eighth of at least 256 addresses is rejected per family. A rejected update uses the validated, unexpired copy without extending its lifetime; otherwise that source is skipped. Review the log before relying on a changed custom feed.
+After merging overlaps, each source must have no network wider than IPv4 `/10` or IPv6 `/20` and cover at most the equivalent of a `/6` or `/16` respectively. Against an unexpired cache, IPv4 growth beyond eight times the previous address count (floor 256) or a drop below one eighth of at least 256 addresses is rejected; IPv6 compares collapsed prefix counts (floor 32) so adding or removing a wider prefix does not cause false rejections. Downloads are capped at 25 MiB per feed. A rejected update uses the validated, unexpired copy without extending its lifetime; otherwise that source is skipped. Review the log before relying on a changed custom feed.
 
 </details>
 
@@ -222,6 +222,7 @@ Pin a backend on machines with multiple firewall managers. `auto` prefers pf on 
 - `AUTOSECURE_CACHE_HOURS=1..168` (default: `48`)
 - `AUTOSECURE_EXTRA_FEEDS=<url1,url2,...>` (inbound only) — [publish and validate a list](docs/publishing-feeds.md)
 - `AUTOSECURE_EGF=0|1` (default: `1`)
+- `AUTOSECURE_FIREWALLD_ZONE=<zone>` (default: `public`)
 - `AUTOSECURE_CSF_DENY_FILE=<path>` (default: `/etc/csf/csf.deny`)
 - `AUTOSECURE_IPFW_TABLE=<name>` (default: `autosecure`)
 - `AUTOSECURE_IPFW_RULE_NUM=<number>` (default: `100`)
@@ -303,7 +304,7 @@ Reserve the names below. Do not store manual bans or third-party decisions in fe
 <details>
 <summary>Downloads, cache and overlapping cron jobs</summary>
 
-After a successful apply, Autosecure saves each valid download separately in `/var/lib/autosecure/feeds/`. If one fails, its last good copy is revalidated and used for up to 48 hours from download, even if other feeds succeed. Expired or disabled feeds are skipped. If no usable general blocklist remains, the firewall is left unchanged. `/var/lib/autosecure/blocked_ips.txt` is a snapshot, not an apply fallback. Preserve the state directory, including ownership records. Serialize firewall writers. If interrupted, confirm no job is active before removing a stale empty `refresh.lock` directory.
+After a successful apply, Autosecure saves each valid download separately in `/var/lib/autosecure/feeds/` and prunes expired custom feed caches. When `AUTOSECURE_IPV6_ENABLE=0`, `drop_v6.json` is skipped. If a feed fails, its last good copy is revalidated and used for up to 48 hours from download, even if other feeds succeed. Expired or disabled feeds are skipped. If no usable general blocklist remains, the firewall is left unchanged. `/var/lib/autosecure/blocked_ips.txt` is a snapshot, not an apply fallback. Preserve the state directory, including ownership records. Serialize firewall writers. On Linux, locking uses `flock` (`refresh.lockfile`) so killed jobs do not leave stale locks; on systems without `flock`, confirm no job is active before removing a stale `refresh.lock` directory (check `refresh.lock/pid`).
 
 </details>
 
@@ -333,7 +334,7 @@ sudo ip6tables -S Autosecure
 <details>
 <summary>firewalld (Linux)</summary>
 
-Reserve the generated `as…` sets in the public zone and the HOST-to-public egress policy. Initial permanent configuration requires operator activation: the script exits nonzero instead of reloading the entire firewall. Review pending changes, arrange a controlled reload and rerun. It then reconciles runtime and permanent entries. Inspect unexpected entries or an interrupted sync manually.
+Reserve the generated `as…` sets in the configured zone (`AUTOSECURE_FIREWALLD_ZONE`, default `public`) and the HOST-to-zone egress policy. If your active interface uses another zone (such as `external`, `dmz`, or `FedoraServer`), set `AUTOSECURE_FIREWALLD_ZONE` to match. Initial permanent configuration requires operator activation: the script exits nonzero instead of reloading the entire firewall. Review pending changes, arrange a controlled reload and rerun. It then reconciles runtime and permanent entries. Inspect unexpected entries or an interrupted sync manually.
 
 ```bash
 sudo firewall-cmd --get-ipsets
@@ -345,7 +346,7 @@ sudo firewall-cmd --zone=public --list-rich-rules
 <details>
 <summary>UFW (Linux)</summary>
 
-Requires active UFW with numbered status, prepend and comment support. Existing addresses, including manual allows, take precedence. Only exact rules with the installation's own tag are eligible for expiration. Neither UFW nor firewalld updates are atomic. Older untagged rules are not adopted. Audit those separately. Prefer nft or ipset for large feeds.
+Requires active UFW with numbered status, prepend and comment support. `ufw prepend` inserts feed rules at the top of the ruleset and only skips **exact** matching addresses — a feed CIDR containing a manually allowed IP will still be prepended above your allow rule. Put trusted admin IPs and networks in `/etc/autosecure/exceptions` rather than relying on UFW allow rules. Only exact rules with the installation's own tag are eligible for expiration. Neither UFW nor firewalld updates are atomic. Older untagged rules are not adopted. Audit those separately. Prefer nft or ipset for large feeds.
 
 ```bash
 sudo ufw status numbered

@@ -4,6 +4,10 @@
     that:
       - autosecure_enabled is boolean
       - autosecure_apply is boolean
+      - autosecure_ipv6_enable is boolean
+      - autosecure_egf is boolean
+      - autosecure_ipset_enable is boolean
+      - autosecure_manage_systemd is boolean
       - not autosecure_apply or autosecure_enabled
 
 - name: Preview the selected policy before scheduling it
@@ -16,12 +20,20 @@
           - ansible_facts['service_mgr'] == 'systemd'
           - autosecure_backend in ['ufw', 'nft', 'iptables', 'firewalld']
           - autosecure_exceptions_file is match('^/[a-zA-Z0-9_./-]+\Z')
+          - "'..' not in autosecure_exceptions_file"
+          - autosecure_firewalld_zone is match('^[A-Za-z0-9_.-]+\Z')
 
     - name: Validate feeds and exceptions without retaining a report or changing policy
       ansible.builtin.script: '{{ autosecure_source | quote }} --dry-run -o /dev/null'
       environment:
         AUTOSECURE_FIREWALL_BACKEND: '{{ autosecure_backend }}'
         AUTOSECURE_EXCEPTIONS_FILE: '{{ autosecure_exceptions_file }}'
+        AUTOSECURE_IPV6_ENABLE: "{{ '1' if autosecure_ipv6_enable else '0' }}"
+        AUTOSECURE_EGF: "{{ '1' if autosecure_egf else '0' }}"
+        AUTOSECURE_IPSET_ENABLE: "{{ '1' if autosecure_ipset_enable else '0' }}"
+        AUTOSECURE_OPTIONAL_FEEDS: '{{ autosecure_optional_feeds }}'
+        AUTOSECURE_EXTRA_FEEDS: '{{ autosecure_extra_feeds }}'
+        AUTOSECURE_FIREWALLD_ZONE: '{{ autosecure_firewalld_zone }}'
       check_mode: false
       changed_when: false
       register: autosecure_preview
