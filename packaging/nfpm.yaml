@@ -11,7 +11,7 @@ description: >-
 license: MIT
 homepage: https://github.com/vincentkoc/autosecure
 contents:
-  - src: ./autosecure.sh
+  - src: __SCRIPT__
     dst: __BINDIR__/autosecure
     file_info:
       mode: 0755
@@ -23,17 +23,9 @@ contents:
     dst: /usr/share/man/man8/autosecure.8
 depends:
   - bash
+  - ca-certificates
   - curl
   - jq
-  - iptables
   - python3
-overrides:
-  apk:
-    depends:
-      - bash
-      - ca-certificates
-      - curl
-      - jq
-      - gawk
-      - nftables
-      - python3
+recommends:
+  - nftables

@@ -27,8 +27,10 @@ jobs:
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9] ]]
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist
-          sudo apt-get update && sudo apt-get install -y rpm
-          python3 -m pip install cloudsmith-cli==1.32.3
+          sudo apt-get update && sudo apt-get install -y python3-venv
+          python3 -m venv "${RUNNER_TEMP}/cs-venv"
+          "${RUNNER_TEMP}/cs-venv/bin/pip" install cloudsmith-cli==1.32.3
+          echo "${RUNNER_TEMP}/cs-venv/bin" >> "$GITHUB_PATH"
       - name: Publish and verify
         env:
           CLOUDSMITH_API_KEY: ${{ secrets.CLOUDSMITH_API_KEY }}
