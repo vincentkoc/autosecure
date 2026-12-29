@@ -3,5 +3,14 @@ autosecure_enabled: false
 autosecure_apply: false
 autosecure_backend: ''
 autosecure_exceptions_file: /etc/autosecure/exceptions
+autosecure_ipv6_enable: false
+autosecure_egf: true
+autosecure_ipset_enable: false
+autosecure_optional_feeds: ''
+autosecure_extra_feeds: ''
+autosecure_firewalld_zone: public
+autosecure_install_path: /usr/local/sbin/autosecure-ansible
+autosecure_systemd_dir: /etc/systemd/system
+autosecure_manage_systemd: true
 # A trusted controller-side file, never a download URL.
 autosecure_source: '{{ role_path }}/../../../../autosecure.sh'

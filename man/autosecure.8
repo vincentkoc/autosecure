@@ -2,14 +2,17 @@
 .SH NAME
 autosecure \- apply threat-feed IP block rules to local firewall backends
 .SH SYNOPSIS
-.B autosecure.sh
-[\-q] [\-\-dry-run] [\-\-dry-run-output file] [\-\-help] [\-\-version]
+.B autosecure
+[\-q] [\-n|\-\-dry-run] [\-\-diff] [\-o|\-\-dry-run-output file] [\-h|\-\-help] [\-V|\-\-version]
 .br
-.B autosecure.sh
+.B autosecure
 why IP | status [\-\-json] | rollback
 .SH DESCRIPTION
+.B autosecure
+(or
 .B autosecure.sh
-downloads threat-feed blocklists, validates and normalizes CIDRs, then applies
+for script-only installs) downloads threat-feed blocklists, validates and normalizes CIDRs,
+excludes built-in reserved/local ranges and operator exceptions, then applies
 blocking rules to one backend:
 .BR iptables ,
 .BR firewalld ,
@@ -130,6 +133,21 @@ or
 Default:
 .BR 1 .
 .TP
+.B AUTOSECURE_FIREWALLD_ZONE
+Target zone for the firewalld backend (and egress zone for the HOST policy).
+Default:
+.BR public .
+.TP
+.B NFT_TABLE
+Exclusive inet nftables table name.
+Default:
+.BR autosecure .
+.TP
+.B PF_ANCHOR
+Dedicated PF anchor name.
+Default:
+.BR autosecure .
+.TP
 .B AUTOSECURE_CSF_DENY_FILE
 Path to CSF deny file for the csf backend.
 Default:
@@ -178,19 +196,19 @@ Failure (invalid options, missing dependencies, backend/apply errors).
 .SH EXAMPLES
 .TP
 Run normally:
-.B sudo autosecure.sh
+.B sudo autosecure
 .TP
 Quiet mode:
-.B sudo autosecure.sh \-q
+.B sudo autosecure \-q
 .TP
 Force nft backend:
-.B sudo AUTOSECURE_FIREWALL_BACKEND=nft autosecure.sh \-q
+.B sudo AUTOSECURE_FIREWALLD_ZONE=public AUTOSECURE_FIREWALL_BACKEND=nft autosecure \-q
 .TP
 Dry-run preview with a temporary file:
-.B autosecure.sh \-\-dry-run
+.B autosecure \-\-dry-run
 .TP
 Dry-run preview with explicit file:
-.B autosecure.sh \-\-dry-run \-\-dry-run-output /tmp/autosecure-rules.txt
+.B autosecure \-\-dry-run \-\-dry-run-output /tmp/autosecure-rules.txt
 .SH SEE ALSO
 .BR iptables (8),
 .BR firewall-cmd (1),

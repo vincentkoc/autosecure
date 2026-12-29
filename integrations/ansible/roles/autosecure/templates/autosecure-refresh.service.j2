@@ -8,5 +8,11 @@ Type=oneshot
 UMask=0077
 Environment=AUTOSECURE_FIREWALL_BACKEND={{ autosecure_backend }}
 Environment=AUTOSECURE_EXCEPTIONS_FILE={{ autosecure_exceptions_file }}
-ExecStartPre=/usr/bin/grep -qE "^[[:space:]]*[^#[:space:]]" {{ autosecure_exceptions_file }}
-ExecStart=/usr/local/sbin/autosecure-ansible
+Environment=AUTOSECURE_IPV6_ENABLE={{ '1' if autosecure_ipv6_enable else '0' }}
+Environment=AUTOSECURE_EGF={{ '1' if autosecure_egf else '0' }}
+Environment=AUTOSECURE_IPSET_ENABLE={{ '1' if autosecure_ipset_enable else '0' }}
+Environment=AUTOSECURE_OPTIONAL_FEEDS={{ autosecure_optional_feeds }}
+Environment=AUTOSECURE_EXTRA_FEEDS={{ autosecure_extra_feeds }}
+Environment=AUTOSECURE_FIREWALLD_ZONE={{ autosecure_firewalld_zone }}
+ExecStartPre=/bin/sh -c 'grep -qE "^[[:space:]]*[^#[:space:]]" "$1"' _ {{ autosecure_exceptions_file }}
+ExecStart={{ autosecure_install_path }} -q

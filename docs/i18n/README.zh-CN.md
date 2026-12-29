@@ -1,7 +1,8 @@
 <h1 align="center">🔑 Autosecure</h1>
 
 <p align="center">
-  <strong>根据公开的威胁情报源和封禁列表自动封禁 IP 地址，适用于 Linux、macOS 和 BSD。</strong>
+  <strong>使用公开威胁情报源自动封禁恶意 IP</strong><br>
+  Linux · macOS · BSD
 </p>
 
 <p align="center">
@@ -36,6 +37,8 @@
 <a id="install-autosecure-package"></a>
 
 ## 安装 Autosecure 软件包
+
+[Cloudsmith 已签名软件包与校验指南](../cloudsmith.md) · [GitHub 发行版下载](https://github.com/vincentkoc/autosecure/releases/latest)。请先核对软件源中的版本号：GitHub 上已发布不代表每个软件源都已同步同一版本。
 
 <details>
 <summary>Homebrew（macOS）</summary>
@@ -73,9 +76,9 @@ sudo dnf install autosecure
 
 请在[版本发布页](https://github.com/vincentkoc/autosecure/releases)查找以下文件。旧版本不提供这些文件。安装软件包不会创建定时任务，也不会应用任何规则。
 
-**安装前请先验证。** 如果使用 [v3.0.0](https://github.com/vincentkoc/autosecure/releases/tag/v3.0.0)，请直接从 GitHub 下载软件包。此版本为手动发布，没有 Actions/Sigstore 证书。请打开发行说明中链接的校验和提交，检查 GitHub 是否将其签名标记为 **Verified（已验证）**，并确认其父提交就是发布标签所指向的提交。将 `sha256sums.txt` 与该提交中的清单逐字节比对。在 Linux 上运行 `sha256sum -c --ignore-missing sha256sums.txt`，确认所需的**每个**文件都列在清单中且通过校验。在 FreeBSD 上，请将 `sha256 -q filename` 的输出与清单比对。
+**安装前请先验证。** 请从 GitHub 下载或按照 [Cloudsmith 已签名安装指南](../cloudsmith.md)操作。手动发布版本没有 Actions/Sigstore 证书：请打开[校验和提交](https://github.com/vincentkoc/autosecure/commit/ce077fd2acaae2659c520306ab451d6346e69136)，核实 GitHub 的 **Verified** 签名并确认其父提交是发布标签所指向的提交。将 `sha256sums.txt` 与该提交的清单逐字节比对，在 Linux 上运行 `sha256sum -c --ignore-missing sha256sums.txt` 并确认所需的**每个**文件都列出且通过校验（FreeBSD 上使用 `sha256 -q filename` 比对）。
 
-**对于由 GitHub Actions 签名的版本：** 将所需文件连同 `sha256sums.txt`、`sha256sums.txt.sig` 和 `sha256sums.txt.pem` 一起下载到一个空目录中。如果是基于标签构建的版本，请将 `TAG` 设为发布标签，然后运行：
+**对于由 GitHub Actions 签名的版本：** 将所需文件连同 `sha256sums.txt`、`sha256sums.txt.sig` 和 `sha256sums.txt.pem` 下载到空目录，设置 `TAG` 后运行：
 
 ```bash
 cosign verify-blob sha256sums.txt \
@@ -84,22 +87,18 @@ cosign verify-blob sha256sums.txt \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-只有签名有效时才能继续。对每个软件包或构建配方运行 `sha256sum`（FreeBSD 上使用 `sha256 -q`），将哈希值和文件名与已签名的清单逐一比对。对于手动构建的版本，请核实工作流实际使用的 Git 引用，不要假定它是基于标签构建的。
+只有签名有效时才能继续，并用 `sha256sum`（FreeBSD 为 `sha256 -q`）逐一核对下载文件的哈希值。
 
-**Alpine：** `noarch` APK 软件包使用 Bash、curl、jq 和 nftables。这是本地软件包，并非来自 Alpine 软件仓库。按上述步骤验证已签名的校验和后，以 root 身份仅安装该文件（由于没有 Alpine 仓库签名，`--allow-untrusted` 仅用于本次命令）：
+**Alpine：** [安装已签名的 Alpine 软件包](../cloudsmith.md#alpine-linux-310)。APK 与索引均已签名，并由带版本号的 Cloudsmith 仓库提供。
 
-```sh
-apk add --allow-untrusted "./autosecure-${TAG#v}-r0.apk"
-```
-
-**Linux 上的 Nix：** 下载 `autosecure.nix`。它通过 SHA-256 锁定并获取指定版本的归档文件，且包含 nftables 所需的工具。配置好 `<nixpkgs>` 后运行：
+**Linux 上的 Nix：** [使用已签名的 x86_64 缓存](../cloudsmith.md#nix-on-linux)，或下载 `autosecure.nix` 在本地构建。它通过 SHA-256 锁定发行版归档，并包含 nftables 所需工具：
 
 ```bash
 nix-build -E 'with import <nixpkgs> {}; callPackage ./autosecure.nix {}'
 ./result/bin/autosecure --help
 ```
 
-**FreeBSD：** 下载 `freebsd-port-${TAG}.tar.gz`。这是一个本地 port，并非预先构建好的 `pkg` 软件包。确保 Ports 树已更新到最新版本，然后在空目录中解压并构建软件包：
+**FreeBSD：** [校验 Port 与源码归档](../cloudsmith.md#freebsd-and-other-source-downloads)。这是本地 Port，而非预编译 `pkg`。在拥有最新 Ports 树的环境中，于空目录解压 `freebsd-port-${TAG}.tar.gz` 并构建：
 
 ```sh
 tar -xzf "freebsd-port-${TAG}.tar.gz"
@@ -107,7 +106,7 @@ cd autosecure
 make package
 ```
 
-用 `pkg add` 安装生成的软件包。首次运行前，请选择 `ipfw` 或配置好 `pf` 锚点。
+使用 `pkg add` 安装生成的软件包，首次运行前选择 `ipfw` 或先配置 `pf` 锚点。
 
 </details>
 
@@ -126,77 +125,117 @@ chmod +x autosecure.sh
 
 ## 功能概览
 
-- 提供五个默认情报源和五个可选情报源，还可添加自己的 HTTPS 列表
-- 支持 IPv4 过滤，可按需启用 IPv6 过滤；对于较大的列表，支持使用 `ipset`
-- 支持试运行，在实际应用规则前预览变更
-- 支持通过 cron 静默运行，并为每个情报源单独维护有时限的缓存
+- 五个默认情报源、五个可选情报源以及自定义 HTTPS 列表
+- 支持 IPv4 和可选的 IPv6 过滤，较大列表支持 `ipset` 加速
+- 支持演练预览（dry run），应用前先看具体变更
+- 适合 cron 的静默模式，以及按情报源独立过期的缓存机制
 
 <details>
 <summary>当前支持的情报源</summary>
 
 **默认启用**
 
-- [Spamhaus DROP](https://www.spamhaus.org/drop/drop_v4.json) 和 [DROPv6](https://www.spamhaus.org/drop/drop_v6.json)：过滤入站和出站流量。要过滤 IPv6 流量，需设置 `AUTOSECURE_IPV6_ENABLE=1`。
-- [Emerging Threats](https://rules.emergingthreats.net/blockrules/compromised-ips.txt)、[Blocklist.de Strong](https://lists.blocklist.de/lists/strongips.txt) 和 [IPsum 第 5 级](https://raw.githubusercontent.com/stamparm/ipsum/master/levels/5.txt)：仅过滤入站流量。IPsum 第 5 级仅收录至少五个来源都列出的地址。
+- [Spamhaus DROP](https://www.spamhaus.org/drop/drop_v4.json) 与 [DROPv6](https://www.spamhaus.org/drop/drop_v6.json)：入站与出站。IPv6 过滤需设置 `AUTOSECURE_IPV6_ENABLE=1`。
+- [Emerging Threats](https://rules.emergingthreats.net/blockrules/compromised-ips.txt)、[Blocklist.de Strong](https://lists.blocklist.de/lists/strongips.txt) 与 [IPsum level 5](https://raw.githubusercontent.com/stamparm/ipsum/master/levels/5.txt)：仅入站。IPsum 需至少五个来源命中。
 
-**可选** — 将选中的情报源名称用逗号分隔，赋给 `AUTOSECURE_OPTIONAL_FEEDS`：
+**可选** — 通过 `AUTOSECURE_OPTIONAL_FEEDS` 指定逗号分隔列表：
 
-- `ssh` — [Blocklist.de SSH](https://lists.blocklist.de/lists/ssh.txt)，仅适用于本机 TCP 端口 22。
-- `web` — [Blocklist.de Apache](https://lists.blocklist.de/lists/apache.txt)，仅适用于本机 TCP 端口 80 和 443。请仅在能看到真实客户端 IP 而非 CDN 地址的位置使用。
-- `cins` — [CINS Army](https://cinsscore.com/list/ci-badguys.txt)，仅用于报告。可在日志中查看地址数量，在预览中查看以注释形式列出的地址。此情报源不会生成任何防火墙规则。
-- `dshield` — [DShield](https://feeds.dshield.org/block.txt)，按网段而非单个主机过滤入站流量。请先查阅其非商业使用条款。
-- `binarydefense` — [Binary Defense](https://www.binarydefense.com/banlist.txt)，仅过滤入站流量。请先查阅其对付费服务的限制。
+- `ssh` — [Blocklist.de SSH](https://lists.blocklist.de/lists/ssh.txt)，仅限本机 TCP 22 端口。
+- `web` — [Blocklist.de Apache](https://lists.blocklist.de/lists/apache.txt)，仅限本机 TCP 80 和 443 端口。仅在能看到真实客户端 IP（而非 CDN 代理 IP）时使用。
+- `cins` — [CINS Army](https://cinsscore.com/list/ci-badguys.txt)，仅报告。日志显示数量，预览中以注释列出，不会生成防火墙规则。
+- `dshield` — [DShield](https://feeds.dshield.org/block.txt)，仅入站网段。使用前请先核对其非商业条款。
+- `binarydefense` — [Binary Defense](https://www.binarydefense.com/banlist.txt)，仅入站。使用前请先核对其付费服务限制。
 
-`ssh` 和 `web` 需要 nftables。其他后端会拒绝这种配置，而不会封禁所有端口。如果某个地址也被默认情报源单独列出，仍按该默认情报源的规则处理。由于 GreenSnow 服务时常中断，现已不再收录。
+`ssh` 和 `web` 需要 nftables；其他后端会直接拒绝该配置，避免误扩大端口范围。GreenSnow 因间歇性不可用已移除。
 
 ```sh
 AUTOSECURE_FIREWALL_BACKEND=nft AUTOSECURE_OPTIONAL_FEEDS=ssh,web,cins autosecure --dry-run
 ```
 
-如需查找更多情报源，请参阅 [threatfeeds.io](https://threatfeeds.io/)。
+如需发现更多列表，请查看：[threatfeeds.io](https://threatfeeds.io/)
+
+</details>
+
+## 例外与情报源安全保护
+
+在 `/etc/autosecure/exceptions`（可选）中每行写入一个 IP 或网段，或用 `AUTOSECURE_EXCEPTIONS_FILE` 指定受信任的常规文件（仅管理员可写），并在 cron 和预览中使用相同配置。
+
+```text
+192.0.2.7              # admin IP
+2001:db8:12::/48       # VPN
+```
+
+下次刷新会从封禁列表（甚至更大的网段内部）减去这些地址。Autosecure 还会始终排除内置的保留、回环、链路本地、元数据、组播与私网段（`0.0.0.0/8`、`10.0.0.0/8`、`100.64.0.0/10`、`127.0.0.0/8`、`169.254.0.0/16`、`172.16.0.0/12`、`192.168.0.0/16`、`224.0.0.0/4`、`240.0.0.0/4`、`::/128`、`::1/128`、`fc00::/7`、`fe80::/10`、`ff00::/8`），防止异常情报源锁死本机或内网地址。这绝不会插入放行规则或改动其他防火墙策略。格式错误、包含主机位的 CIDR、默认路由以及显式配置但缺失的文件都会中止更新。
+
+<details>
+<summary>什么时候会拒绝某个情报源？</summary>
+
+合并重叠网段后，单个来源不得包含宽于 IPv4 `/10` 或 IPv6 `/20` 的网段，且总覆盖范围分别不得超过 `/6` 或 `/16`。与未过期缓存对比时，IPv4 地址数暴涨超过 8 倍（下限 256）或从至少 256 个地址骤降至八分之一以下会被拒绝；IPv6 比较合并后的前缀条目数（下限 32），避免增减单个较宽前缀造成误拒。单源下载上限为 25 MiB。被拒绝的更新会回退到未过期的有效缓存且不延长其有效期；否则跳过该来源。
 
 </details>
 
 ## 预览与更新
 
-请准备好 Bash、awk、用于解析 Spamhaus JSON 的 jq、较新版本的 curl 或 wget，以及所选防火墙的命令行工具。Firewalld 和 UFW 还使用 Python 3 标准库来合并重叠的网段。请仅使用可信的 HTTPS 情报源。重新分发数据前，请先阅读各提供方的使用条款。
+需要 Bash、awk、处理 Spamhaus JSON 的 jq、新版 curl 或 wget、所选防火墙的 CLI，以及用于校验与合并网段的 Python 3（仅标准库）。请仅使用可信 HTTPS 情报源，重新分发数据前请阅读各提供方条款。
 
 ```bash
 AUTOSECURE_FIREWALL_BACKEND=nft autosecure --dry-run -o ./feed-preview
-# Review the preview, check migration requirements, then apply as root:
+# 检查预览输出和迁移要求后，以 root 身份应用：
 sudo AUTOSECURE_FIREWALL_BACKEND=nft autosecure
 ```
 
-预览不会探查现有防火墙对象、修改缓存或执行防火墙命令。预览报告仅展示初始配置和后续更新的过程，不是可执行脚本。如果未指定 `-o`，命令会输出临时报告的路径，该报告仅供当前用户访问。
+预览不会探测现有防火墙对象、修改缓存或执行防火墙命令。不指定 `-o` 时会输出私有的临时报告路径。
+
+## 为什么某个 IP 被封禁？
+
+如需只读 Agent 排查流程，请参阅 [Autosecure Skill](../../skills/autosecure/SKILL.md)。以下检查命令需要 v3.1.0 或更高版本。
+
+成功刷新后，请使用与定时任务相同的账户和配置运行：
+
+```sh
+sudo autosecure why 192.0.2.7
+sudo autosecure status --json
+sudo AUTOSECURE_FIREWALL_BACKEND=nft autosecure --dry-run --diff -o ./next.txt
+```
+
+`why` 会显示匹配的原始网段、来源、抓取时间、作用范围和例外，以及最后一次应用列表中的有效命中（并非实时数据包判定）。`--diff` 会在预览中附带按范围统计的归一化条目变更。`status` 列出 fresh、cache 与 skipped 状态（时间戳为 Unix 秒），自定义源仅以 URL 摘要标识。
+
+<details>
+<summary>实时状态校验与回滚</summary>
+
+- 在 nftables 上，`status --json` 会对比受管集合、钩子与所有权标记，返回 `matches`、`drift` 或 `unverified`；其他后端返回 `unchecked`。
+- `sudo AUTOSECURE_FIREWALL_BACKEND=nft autosecure rollback` 无需下载情报源即可切回上一次成功策略（要求目标表、IPv6、出站和例外配置一致、先前源未过期且当前实时集合无漂移）。
+- 仅 nftables 支持原子回滚。`/var/lib/autosecure/history.json` 保存最近两代策略；`unconfirmed: true` 表示上次应用未确认完成，应先检查防火墙并完成一次正常刷新。
+
+</details>
 
 <a id="configuration"></a>
 
 ## 配置
 
-如果机器上有多个防火墙管理工具，请明确指定后端。`auto` 在 Darwin/OpenBSD 上优先选择 pf，在 FreeBSD 上优先选择 ipfw（如可用），在 Linux 上优先选择 nft。`AUTOSECURE_EGF=1` 仅对 Spamhaus DROP 启用目标地址过滤。IPv6 需要手动启用；停用 IPv6 管理前，请先手动移除旧的 ip6tables 挂钩。
+在装有多个防火墙管理工具的机器上请固定后端。`auto` 在 Darwin/OpenBSD 上优先选 `pf`，在 FreeBSD 上优先选 `ipfw`，在 Linux 上优先选 `nft`。`AUTOSECURE_EGF=1` 仅为 Spamhaus DROP 启用出站过滤。IPv6 默认关闭。
 
 <details>
 <summary>环境变量</summary>
 
-- `AUTOSECURE_FIREWALL_BACKEND=auto|iptables|firewalld|ufw|nft|pf|csf|ipfw`（默认值：`auto`）
-- `AUTOSECURE_RULE_POSITION=append|top`（默认值：`append`）
-- `AUTOSECURE_XTABLES_WAIT=<seconds>`（默认值：`5`）
-- `AUTOSECURE_IPV6_ENABLE=0|1`（默认值：`0`）
-- `AUTOSECURE_IPSET_ENABLE=0|1`（默认值：`0`）
-- `AUTOSECURE_OPTIONAL_FEEDS=ssh,web,cins,dshield,binarydefense`（可任意组合，默认不启用）
-- `AUTOSECURE_CACHE_HOURS=1..168`（默认值：`48`）
-- `AUTOSECURE_EXTRA_FEEDS=<url1,url2,...>`（仅过滤入站流量）
-- `AUTOSECURE_EGF=0|1`（默认值：`1`）
-- `AUTOSECURE_CSF_DENY_FILE=<path>`（默认值：`/etc/csf/csf.deny`）
-- `AUTOSECURE_IPFW_TABLE=<name>`（默认值：`autosecure`）
-- `AUTOSECURE_IPFW_RULE_NUM=<number>`（默认值：`100`）
+- `AUTOSECURE_FIREWALL_BACKEND=auto|iptables|firewalld|ufw|nft|pf|csf|ipfw`（默认：`auto`）
+- `AUTOSECURE_RULE_POSITION=append|top`（默认：`append`）
+- `AUTOSECURE_XTABLES_WAIT=<seconds>`（默认：`5`）
+- `AUTOSECURE_IPV6_ENABLE=0|1`（默认：`0`）
+- `AUTOSECURE_IPSET_ENABLE=0|1`（默认：`0`）
+- `AUTOSECURE_OPTIONAL_FEEDS=ssh,web,cins,dshield,binarydefense`（默认：空）
+- `AUTOSECURE_CACHE_HOURS=1..168`（默认：`48`）
+- `AUTOSECURE_EXTRA_FEEDS=<url1,url2,...>`（仅入站）— [发布与校验自定义列表](../publishing-feeds.md)
+- `AUTOSECURE_EGF=0|1`（默认：`1`）
+- `AUTOSECURE_FIREWALLD_ZONE=<zone>`（默认：`public`）
+- `AUTOSECURE_CSF_DENY_FILE=<path>`（默认：`/etc/csf/csf.deny`）
+- `AUTOSECURE_IPFW_TABLE=<name>`（默认：`autosecure`）
+- `AUTOSECURE_IPFW_RULE_NUM=<number>`（默认：`100`）
 
 </details>
 
 <details>
 <summary>选择防火墙后端</summary>
-
-可通过 `AUTOSECURE_FIREWALL_BACKEND` 手动指定后端，覆盖自动选择的结果。例如：
 
 ```bash
 AUTOSECURE_FIREWALL_BACKEND=pf autosecure -n
@@ -206,14 +245,19 @@ AUTOSECURE_FIREWALL_BACKEND=firewalld autosecure -n
 
 </details>
 
+### 托管服务器集成
+
+每台机器请仅使用**一种**定时更新方案，并从完整仓库检出中使用以下集成：
+
+- [NixOS + nftables](../../integrations/nixos/README.md)：导入 `services.autosecure`，按需启用开机与每日刷新，模块会拒绝整表清空配置。
+- [Debian / Ubuntu Ansible 角色](../../integrations/ansible/README.md)：先针对现有防火墙预览，再显式启用 systemd timer，附带可选的 DevSec 加固示例。
+
 ### 通过 cron 定时更新
 
-手动运行成功后，使用 `sudo crontab -e` 编辑定时任务，选择与你的安装方式对应的示例。以下任务均在每天凌晨 3 点运行。如果迁移时使用了自定义表名，请继续使用同一表名。
+手动运行成功后再用 `sudo crontab -e` 配置每日凌晨 3 点更新：
 
 <details>
-<summary>Linux（通过 APT、RPM 或其他软件包安装）</summary>
-
-将 `nft` 替换为你已测试过的后端。
+<summary>Linux（APT/RPM/软件包安装）</summary>
 
 ```cron
 PATH=/opt/homebrew/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -223,21 +267,19 @@ PATH=/opt/homebrew/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/
 </details>
 
 <details>
-<summary>macOS（通过 Homebrew 安装）</summary>
+<summary>macOS（Homebrew 安装）</summary>
 
-如果使用搭载 Intel 处理器的 Mac，请将 `/opt/homebrew` 替换为 `/usr/local`。请先配置好 pf 锚点。
+Intel Mac 请将 `/opt/homebrew` 改为 `/usr/local`，并先配置 pf 锚点。
 
 ```cron
 PATH=/opt/homebrew/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-0 3 * * * AUTOSECURE_FIREWALL_BACKEND=pf /opt/homebrew/bin/autosecure -q
+0 3 * * * AUTOSECURE_FIREWALL_BACKEND=pf /usr/local/bin/autosecure -q
 ```
 
 </details>
 
 <details>
-<summary>仅安装脚本（所有操作系统）</summary>
-
-请使用脚本的完整路径，并确保 cron 的 PATH 中能找到 Bash。
+<summary>仅安装脚本（任意操作系统）</summary>
 
 ```cron
 PATH=/opt/homebrew/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -250,27 +292,27 @@ PATH=/opt/homebrew/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/
 
 ## 管理权与迁移
 
-请为 Autosecure 保留下列名称。不要将手动封禁的地址或第三方处置决定写入情报源集合。更改防火墙前，请检查管理连接所经的路径，并准备好可用于恢复访问的控制台。
+请预留下方列出的对象名称，不要将手动封禁或第三方决策写入情报源集合。首次应用前请核实管理员访问路径并保留恢复控制台。
 
 ### 迁移现有的 nftables 配置
 
-1. 迁移期间只停用旧的 Autosecure cron 任务。检查 `sudo nft -a list table inet autosecure` 的输出。如果发现 `bad_ipv4` 或 `bad_ipv6`，脚本会停止运行，不会猜测这些集合由谁管理。
-2. 要在保留旧规则的同时部署新规则，请另选一个尚未使用的表名，例如运行 `sudo NFT_TABLE=autosecure_feeds AUTOSECURE_FIREWALL_BACKEND=nft autosecure`。使用 `sudo nft list table inet autosecure_feeds` 核实新表的挂钩和内容，然后再更新一次。
-3. 在 cron 中沿用相同的 `NFT_TABLE` 设置。通过防火墙管理工具仅移除已确认属于旧版的规则和集合。旧规则在移除前仍然有效。切勿删除共享表或清空规则集。
+1. 迁移期间仅停止旧版 Autosecure 的 cron 任务，检查 `sudo nft -a list table inet autosecure`。若存在 `bad_ipv4` 或 `bad_ipv6`，脚本会停止运行而不会猜测其归属。
+2. 若要与旧规则并行部署，请设置新的表名，例如 `sudo NFT_TABLE=autosecure_feeds AUTOSECURE_FIREWALL_BACKEND=nft autosecure`，验证后再重复刷新。
+3. 在 cron 中保留相同的 `NFT_TABLE`，并通过防火墙管理工具仅清理已确认的旧规则，切勿清空整个规则集。
 
 ## 故障排查
 
 <details>
 <summary>下载、缓存与 cron 任务重叠</summary>
 
-成功应用规则后，Autosecure 会将每个下载并通过校验的文件分别保存在 `/var/lib/autosecure/feeds/` 中。如果某个情报源下载失败，即使其他情报源下载成功，脚本也会重新校验该源上次下载成功的副本，校验通过后继续使用，最长不超过该副本下载后的 48 小时。已过期或已停用的情报源会被跳过。如果没有可用的通用封禁列表，防火墙将保持不变。`/var/lib/autosecure/blocked_ips.txt` 只是一份快照，不会在应用规则时用作备用数据。请保留状态目录及其中的管理权记录。确保一次只有一个进程写入防火墙配置。如果任务中断，只有在确认没有任务仍在运行后，才能移除遗留的 `refresh.lock` 空目录。
+成功应用后，各情报源会独立保存在 `/var/lib/autosecure/feeds/`，过期的自定义源缓存会自动清理。当 `AUTOSECURE_IPV6_ENABLE=0` 时会跳过下载 `drop_v6.json`。单个来源失败时，其未过期缓存（默认 48 小时）会重新校验后继续使用。若没有可用封禁列表则保持防火墙不变。Linux 上使用 `flock`（`refresh.lockfile`）避免异常终止后遗留死锁；无 `flock` 的系统使用 `refresh.lock`（记录 `refresh.lock/pid`）。
 
 </details>
 
 <details>
 <summary>nftables（Linux）</summary>
 
-需要支持为命名集合添加注释和自动合并区间。在 `inet autosecure` 表中，`as_input`、`as_forward` 和 `as_output` 挂钩会引用 `as_src4`、`as_src6`、`as_dst4` 和 `as_dst6`。可选的服务集合 `as_ssh4`、`as_ssh6`、`as_web4` 和 `as_web6` 仅挂接到 `as_input`。停用某项服务会清空其对应的集合。首次创建对象时采用排他方式，若对象已存在则创建失败。更新时，脚本先检查标明管理权的注释和挂钩，然后在单个 `nft -f` 事务中仅替换集合元素，不会清空任何表或链。脚本拒绝使用处于休眠状态的表。目标地址集合为空时，出站过滤会停用。如果整批操作被拒绝，内核会保留原有状态。
+需要支持集合注释和区间 `auto-merge`。仅在单次 `nft -f` 事务中替换集合元素，从不清空表或链，拒绝 dormant 表；事务失败时内核保持先前状态。
 
 ```bash
 sudo nft list table inet autosecure
@@ -279,9 +321,9 @@ sudo nft list table inet autosecure
 </details>
 
 <details>
-<summary>iptables（IPv4）和 ip6tables（IPv6）</summary>
+<summary>iptables（IPv4）与 ip6tables（IPv6）</summary>
 
-请为 Autosecure 保留 `Autosecure`、`AutosecureAct`、`AutosecureOut` 三条链以及无条件跳转到这些链的规则。如果使用 ipset，还需保留 `AutosecureInV4`、`AutosecureInV6`、`AutosecureOutV4` 和 `AutosecureOutV6` 集合。脚本使用 `iptables-restore --noflush` 更新规则，通过交换临时集合与现有集合来更新 ipset。IPv4 和 IPv6 规则分别提交。现有跳转规则的位置不会改变。请核实这些跳转规则与所有匹配后即放行并终止处理的规则之间的先后顺序。
+预留 `Autosecure`、`AutosecureAct`、`AutosecureOut` 及其跳转，以及可选的 `AutosecureInV4/V6`、`AutosecureOutV4/V6` ipset。使用 `iptables-restore --noflush` 和 ipset 原子交换。
 
 ```bash
 sudo iptables -S Autosecure
@@ -293,7 +335,7 @@ sudo ip6tables -S Autosecure
 <details>
 <summary>firewalld（Linux）</summary>
 
-请保留 public 区域中生成的 `as…` 集合以及从 HOST 到 public 的出站策略。首次写入的永久配置需由管理员手动激活：脚本会以非零状态码退出，而不会重新加载整个防火墙。请检查待生效的变更，安排在可控条件下重新加载配置，然后再次运行脚本。此后，脚本会同步运行时配置和永久配置中的条目。如果发现意外条目或同步中断，请手动检查。
+预留所配置区域（`AUTOSECURE_FIREWALLD_ZONE`，默认 `public`）中生成的 `as…` 集合及 HOST 到该区域的出站策略。如果网卡位于 `external`、`dmz` 或 `FedoraServer` 等其他区域，请相应设置 `AUTOSECURE_FIREWALLD_ZONE`。首次永久配置后需由管理员重载防火墙再重新运行。
 
 ```bash
 sudo firewall-cmd --get-ipsets
@@ -305,7 +347,7 @@ sudo firewall-cmd --zone=public --list-rich-rules
 <details>
 <summary>UFW（Linux）</summary>
 
-UFW 必须已启用，且支持在状态输出中显示规则编号、在开头插入规则以及添加注释。已有的地址规则（包括手动添加的放行规则）优先。只有与预期规则完全匹配且带有本次安装专属标记的规则才会在过期时被移除。UFW 和 firewalld 的更新都不是原子操作。脚本不会接管旧版未加标记的规则，请单独审查这些规则。对于大型情报源，建议优先使用 nft 或 ipset。
+需要启用 UFW 且支持编号输出、prepend 和注释。`ufw prepend` 会把封禁规则插入到规则表最前面，且仅跳过**完全相同**的地址——如果情报源中的 CIDR 覆盖了你手动放行的 IP，封禁规则仍会被插入到放行规则之前。请务必将受信任的管理 IP/网段写入 `/etc/autosecure/exceptions`，不要依赖 UFW 放行规则。大列表建议改用 nft 或 ipset。
 
 ```bash
 sudo ufw status numbered
@@ -314,9 +356,9 @@ sudo ufw status numbered
 </details>
 
 <details>
-<summary>pf（macOS、OpenBSD 和 FreeBSD）</summary>
+<summary>pf（macOS、OpenBSD 与 FreeBSD）</summary>
 
-请先启用 PF，并在当前生效的规则集中配置专用锚点 `anchor "autosecure"`。脚本仅加载此锚点，分别更新 `autosecure_bad_hosts` 和 `autosecure_bad_dst`，绝不会修改或重新加载全局配置。可通过 `pfctl -a autosecure -s rules` 查看规则。
+先启用 PF 并在活动规则集中配置专用 `anchor "autosecure"`。脚本仅加载该锚点并分别更新 `autosecure_bad_hosts` 和 `autosecure_bad_dst`，绝不修改全局配置。
 
 ```bash
 sudo pfctl -a autosecure -s rules
@@ -328,7 +370,7 @@ sudo pfctl -a autosecure -t autosecure_bad_hosts -T show
 <details>
 <summary>CSF（Linux）</summary>
 
-请在现有的拒绝列表文件中保留 `# BEGIN AUTOSECURE` 与 `# END AUTOSECURE` 之间的区块。CSF 使用 `csf -r` 重新加载配置。普通 CSF 条目可能同时封禁入站和出站流量，因此仅应用 DROP 列表。**设置 `AUTOSECURE_EGF=0` 会清空由 Autosecure 管理的 CSF 区块。** 如需仅过滤入站流量，请改用其他后端。
+预留拒绝文件中的 `# BEGIN AUTOSECURE` / `# END AUTOSECURE` 区块。普通 CSF 条目双向生效，因此仅应用 DROP；设置 `AUTOSECURE_EGF=0` 会清空受管区块。
 
 ```bash
 sudo sed -n '/^# BEGIN AUTOSECURE$/,/^# END AUTOSECURE$/p' /etc/csf/csf.deny
@@ -339,7 +381,7 @@ sudo sed -n '/^# BEGIN AUTOSECURE$/,/^# END AUTOSECURE$/p' /etc/csf/csf.deny
 <details>
 <summary>ipfw（FreeBSD）</summary>
 
-请保留配置中指定的表、与其配套的 `_out` 表以及指定的规则编号。升级前，如果发现引用入站表的旧版出站规则，请核实后将其移除。每张表分别执行交换操作。如果指定的规则编号被未知规则占用，脚本会停止配置。脚本不会按编号删除任何规则；停用出站过滤前，请先手动移除旧的出站规则。
+预留配置的表名、`_out` 伴随表与规则槽位。两张表分别原子交换，遇到未知占用会停止。
 
 ```bash
 sudo ipfw table autosecure list
@@ -350,16 +392,14 @@ sudo ipfw list
 
 ## 可选：与 CrowdSec 一起运行
 
-Autosecure 定时更新公开的 IP 情报源。两次更新之间，[CrowdSec](https://docs.crowdsec.net/u/bouncers/firewall/) 可根据本地日志和有时限的处置决定采取行动。**两者都不需要对方列表的写入权限。** Autosecure 不会安装、查询或配置 CrowdSec，也不需要 API 密钥。
+Autosecure 定时刷新公开 IP 情报源，[CrowdSec](https://docs.crowdsec.net/u/bouncers/firewall/) 则基于本地日志实施临时封禁。**两者无需写入对方的列表**，彼此完全独立。
 
 <details>
 <summary>在同一台机器上运行两者</summary>
 
-1. 为情报源更新任务明确设置 `AUTOSECURE_FIREWALL_BACKEND=nft`。将 `inet autosecure` 表中的情报源集合留给 Autosecure 专用。
-2. 如果已在运行 CrowdSec 防火墙执行组件（bouncer），请让它继续以托管模式运行，使用自己的表（通常为 `ip crowdsec` 和 `ip6 crowdsec6`）。如果使用[仅集合模式](https://docs.crowdsec.net/u/bouncers/firewall/#set-only--nftables)，请按 CrowdSec 的说明单独配置支持超时的集合和挂钩。切勿将执行组件指向 Autosecure 的情报源集合或服务集合。
-3. 在一次常规更新前后，分别检查 `sudo cscli decisions list`、`sudo nft list tables` 和 `sudo nft list table inet autosecure` 的输出。执行组件的表和超时设置应保持独立。如果同一地址被双方封禁，只有**双方都**解除封禁后，该地址才能恢复访问。不要将有时限的处置决定追加到情报源缓存中。
-
-例如，基于 Web 日志的检测场景可以针对昨天的列表未涵盖的活动，作出临时处置决定。如果源站位于 CDN 之后，应在兼容的反向代理上对已核实的客户端执行处置决定，而不是在源站封禁共享的代理 IP。IP 情报源无法识别 AI 框架，也无法防止有效账号被滥用。
+1. 固定 `AUTOSECURE_FIREWALL_BACKEND=nft`，保留 `inet autosecure` 专供 Autosecure 使用。
+2. CrowdSec firewall bouncer 保留其独立表（通常为 `ip crowdsec` / `ip6 crowdsec6`），切勿指向 Autosecure 的集合。
+3. 刷新前后用 `sudo cscli decisions list`、`sudo nft list tables` 与 `sudo nft list table inet autosecure` 确认双方互不干扰。
 
 </details>
 
@@ -368,14 +408,14 @@ Autosecure 定时更新公开的 IP 情报源。两次更新之间，[CrowdSec](
 <details>
 <summary>MIT、历史版本与贡献者</summary>
 
-本次修订中用于替换旧实现的新运行程序，以及权利归本项目所有的材料，均采用 [MIT 许可证](../../LICENSE.md)。早期版本仍适用各自原有的许可证，包括[此前以 GPLv3 发布的源代码](https://github.com/vincentkoc/autosecure/tree/9126a12d43b238fabe09b5a9580ad71e080d9f16)。本项目源自 [David Cowgill 编写的 spamhaus 脚本](https://github.com/cowgill/spamhaus)，历代贡献者包括 David Cowgill、Volkan、Anasxrt 和 0xh3xa。本版本替换了旧实现，并未就这些贡献者的作品授予新的权利。外部情报源数据、工具以及已注明出处的《贡献者公约》（Contributor Covenant）仍适用各自的条款。
+本次修订中用于替换旧实现的新运行程序以及项目自有材料采用 [MIT 许可证](../../LICENSE.md)。早期版本仍适用各自原许可证，包括[此前以 GPLv3 发布的源代码](https://github.com/vincentkoc/autosecure/tree/9126a12d43b238fabe09b5a9580ad71e080d9f16)。本项目源自 [David Cowgill 编写的 spamhaus 脚本](https://github.com/cowgill/spamhaus)，历代贡献者包括 David Cowgill、Volkan、Anasxrt 和 0xh3xa。本版本替换了旧实现，并未就这些贡献者的作品授予新的权利。外部情报源数据、工具以及已注明出处的 Contributor Covenant 仍适用各自的条款。
 
 </details>
 
 ## 参与贡献
 
-请参阅 [CONTRIBUTING.md](../../CONTRIBUTING.md)。`make test` 使用模拟对象。`make validate` 还会运行 ShellCheck 并检查网络情报源。持续集成（CI）只在用后即销毁的网络命名空间中运行内核测试。
+请参阅 [CONTRIBUTING.md](../../CONTRIBUTING.md)。`make test` 使用模拟环境，`make validate` 还会运行 ShellCheck 并校验在线情报源。[真实防火墙测试](../manual-tests.md)仅限手动在全新 Linux 网络命名空间或一次性 BSD/macOS 虚拟机中运行，切勿直接作用于宿主机防火墙。
 
 ---
 
-由 <a href="https://github.com/vincentkoc">Vincent Koc</a> 用心制作 💙 · <a href="../../LICENSE.md">MIT</a>
+Made with 💙 by <a href="https://github.com/vincentkoc">Vincent Koc</a> · <a href="../../LICENSE.md">MIT</a>
