@@ -76,7 +76,7 @@ sudo dnf install autosecure
 
 Die Dateien liegen auf der [Release-Seite](https://github.com/vincentkoc/autosecure/releases). Die Installation legt weder Cron-Jobs noch Firewall-Regeln an.
 
-**Vor der Installation prüfen.** Nutze GitHub oder die [signierte Cloudsmith-Anleitung](../cloudsmith.md). Bei manuellen Releases ohne Actions/Sigstore-Zertifikat prüfe die **Verified**-Signatur des [Prüfsummen-Commits](https://github.com/vincentkoc/autosecure/commit/ce077fd2acaae2659c520306ab451d6346e69136), bestätige den getaggten Eltern-Commit und verifiziere `sha256sums.txt` mit `sha256sum -c --ignore-missing sha256sums.txt` (`sha256 -q` unter FreeBSD).
+**Vor der Installation prüfen.** Nutze GitHub oder die [signierte Cloudsmith-Anleitung](../cloudsmith.md). Bei manuellen Releases ohne Actions/Sigstore-Zertifikat prüfe die **Verified**-Signatur des [Prüfsummen-Commits](https://github.com/vincentkoc/autosecure/commit/4285940b816c60bf79c39aa2de96a6c274d7b87e), bestätige den getaggten Eltern-Commit und verifiziere `sha256sums.txt` mit `sha256sum -c --ignore-missing sha256sums.txt` (`sha256 -q` unter FreeBSD).
 
 **Von GitHub Actions signierte Releases:**
 
@@ -87,7 +87,7 @@ cosign verify-blob sha256sums.txt \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-**Alpine:** [signiertes Alpine-Paket installieren](../cloudsmith.md#alpine-linux-310). APK und Index sind im versionierten Cloudsmith-Repository signiert.
+**Alpine:** [signiertes Alpine-Paket installieren](../cloudsmith.md#alpine-linux-320). APK und Index sind im versionierten Cloudsmith-Repository signiert.
 
 **Nix unter Linux:** [signierten x86_64-Cache nutzen](../cloudsmith.md#nix-on-linux) oder `autosecure.nix` lokal bauen:
 

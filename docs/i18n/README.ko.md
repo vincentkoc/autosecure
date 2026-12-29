@@ -76,7 +76,7 @@ sudo dnf install autosecure
 
 [릴리스 페이지](https://github.com/vincentkoc/autosecure/releases)에서 다운로드할 수 있습니다. 패키지를 설치해도 자동 실행이나 규칙 적용은 일어나지 않습니다.
 
-**설치 전 검증:** GitHub 다운로드 또는 [서명된 Cloudsmith 안내](../cloudsmith.md)를 사용하세요. 수동 릴리스는 Actions/Sigstore 인증서가 없으므로 [체크섬 커밋](https://github.com/vincentkoc/autosecure/commit/ce077fd2acaae2659c520306ab451d6346e69136)의 **Verified** 서명과 부모 커밋을 확인한 뒤 `sha256sums.txt`를 바이트 단위로 비교하고 `sha256sum -c --ignore-missing sha256sums.txt`(FreeBSD는 `sha256 -q`)로 검증하세요.
+**설치 전 검증:** GitHub 다운로드 또는 [서명된 Cloudsmith 안내](../cloudsmith.md)를 사용하세요. 수동 릴리스는 Actions/Sigstore 인증서가 없으므로 [체크섬 커밋](https://github.com/vincentkoc/autosecure/commit/4285940b816c60bf79c39aa2de96a6c274d7b87e)의 **Verified** 서명과 부모 커밋을 확인한 뒤 `sha256sums.txt`를 바이트 단위로 비교하고 `sha256sum -c --ignore-missing sha256sums.txt`(FreeBSD는 `sha256 -q`)로 검증하세요.
 
 **GitHub Actions 서명 릴리스:**
 
@@ -87,7 +87,7 @@ cosign verify-blob sha256sums.txt \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-**Alpine:** [서명된 Alpine 패키지 설치](../cloudsmith.md#alpine-linux-310). APK와 인덱스 모두 서명되어 버전별 Cloudsmith 저장소에서 제공됩니다.
+**Alpine:** [서명된 Alpine 패키지 설치](../cloudsmith.md#alpine-linux-320). APK와 인덱스 모두 서명되어 버전별 Cloudsmith 저장소에서 제공됩니다.
 
 **Linux용 Nix:** [서명된 x86_64 캐시 사용](../cloudsmith.md#nix-on-linux) 또는 `autosecure.nix`로 로컬 빌드:
 

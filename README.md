@@ -74,7 +74,7 @@ sudo dnf install autosecure
 
 Look for these files on the [release page](https://github.com/vincentkoc/autosecure/releases). Older releases don’t have them. Installing a package doesn’t schedule a job or apply any rules.
 
-**Verify before installing.** For [v3.1.0](https://github.com/vincentkoc/autosecure/releases/tag/v3.1.0), download the files from GitHub or use the [signed Cloudsmith instructions](docs/cloudsmith.md). This manual release has no Actions/Sigstore certificate. For GitHub downloads, open the [checksum commit](https://github.com/vincentkoc/autosecure/commit/ce077fd2acaae2659c520306ab451d6346e69136), check GitHub’s **Verified** signature and confirm its parent is the tagged commit. Compare `sha256sums.txt` byte for byte with that commit’s manifest. Run `sha256sum -c --ignore-missing sha256sums.txt` on Linux and check that **each** file you need is listed and passes. On FreeBSD, compare `sha256 -q filename` with the manifest.
+**Verify before installing.** For [v3.2.0](https://github.com/vincentkoc/autosecure/releases/tag/v3.2.0), download the files from GitHub or use the [signed Cloudsmith instructions](docs/cloudsmith.md). This manual release has no Actions/Sigstore certificate. For GitHub downloads, open the [checksum commit](https://github.com/vincentkoc/autosecure/commit/4285940b816c60bf79c39aa2de96a6c274d7b87e), check GitHub’s **Verified** signature and confirm its parent is the tagged commit. Compare `sha256sums.txt` byte for byte with that commit’s manifest. Run `sha256sum -c --ignore-missing sha256sums.txt` on Linux and check that **each** file you need is listed and passes. On FreeBSD, compare `sha256 -q filename` with the manifest.
 
 **For releases signed by GitHub Actions:** Download the files you need along with `sha256sums.txt`, `sha256sums.txt.sig` and `sha256sums.txt.pem` into an empty directory. For a tag build, set `TAG` to the release tag and run:
 
@@ -87,7 +87,7 @@ cosign verify-blob sha256sums.txt \
 
 Only continue if the signature is valid. Use `sha256sum` (`sha256 -q` on FreeBSD) on each package or recipe and compare its hash and filename with the signed manifest. For manual builds verify the actual workflow ref instead of assuming a tag build.
 
-**Alpine:** [install the signed Alpine package](docs/cloudsmith.md#alpine-linux-310). The APK and index are both signed and served from the versioned Cloudsmith repository.
+**Alpine:** [install the signed Alpine package](docs/cloudsmith.md#alpine-linux-320). The APK and index are both signed and served from the versioned Cloudsmith repository.
 
 **Nix on Linux:** [use the signed x86_64 cache](docs/cloudsmith.md#nix-on-linux) or download `autosecure.nix` to build locally. It fetches the exact release archive by SHA-256 and includes the tools for nftables. With `<nixpkgs>` configured:
 
@@ -244,7 +244,7 @@ AUTOSECURE_FIREWALL_BACKEND=firewalld autosecure -n
 
 ### Managed servers
 
-Use **one** refresh schedule per machine. Use the full [v3.1.0 checkout](https://github.com/vincentkoc/autosecure/tree/v3.1.0) for these integrations.
+Use **one** refresh schedule per machine. Use the full [v3.1.0 checkout](https://github.com/vincentkoc/autosecure/tree/v3.2.0) for these integrations.
 
 - [NixOS with nftables](integrations/nixos/README.md): import `services.autosecure` and opt in to boot and daily updates. The module rejects full ruleset flushes.
 - [Ansible on Debian and Ubuntu](integrations/ansible/README.md): preview against an existing firewall, then opt in to a timer. Includes an optional DevSec hardening example.

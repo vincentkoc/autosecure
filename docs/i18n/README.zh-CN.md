@@ -76,7 +76,7 @@ sudo dnf install autosecure
 
 请在[版本发布页](https://github.com/vincentkoc/autosecure/releases)查找以下文件。旧版本不提供这些文件。安装软件包不会创建定时任务，也不会应用任何规则。
 
-**安装前请先验证。** 请从 GitHub 下载或按照 [Cloudsmith 已签名安装指南](../cloudsmith.md)操作。手动发布版本没有 Actions/Sigstore 证书：请打开[校验和提交](https://github.com/vincentkoc/autosecure/commit/ce077fd2acaae2659c520306ab451d6346e69136)，核实 GitHub 的 **Verified** 签名并确认其父提交是发布标签所指向的提交。将 `sha256sums.txt` 与该提交的清单逐字节比对，在 Linux 上运行 `sha256sum -c --ignore-missing sha256sums.txt` 并确认所需的**每个**文件都列出且通过校验（FreeBSD 上使用 `sha256 -q filename` 比对）。
+**安装前请先验证。** 请从 GitHub 下载或按照 [Cloudsmith 已签名安装指南](../cloudsmith.md)操作。手动发布版本没有 Actions/Sigstore 证书：请打开[校验和提交](https://github.com/vincentkoc/autosecure/commit/4285940b816c60bf79c39aa2de96a6c274d7b87e)，核实 GitHub 的 **Verified** 签名并确认其父提交是发布标签所指向的提交。将 `sha256sums.txt` 与该提交的清单逐字节比对，在 Linux 上运行 `sha256sum -c --ignore-missing sha256sums.txt` 并确认所需的**每个**文件都列出且通过校验（FreeBSD 上使用 `sha256 -q filename` 比对）。
 
 **对于由 GitHub Actions 签名的版本：** 将所需文件连同 `sha256sums.txt`、`sha256sums.txt.sig` 和 `sha256sums.txt.pem` 下载到空目录，设置 `TAG` 后运行：
 
@@ -89,7 +89,7 @@ cosign verify-blob sha256sums.txt \
 
 只有签名有效时才能继续，并用 `sha256sum`（FreeBSD 为 `sha256 -q`）逐一核对下载文件的哈希值。
 
-**Alpine：** [安装已签名的 Alpine 软件包](../cloudsmith.md#alpine-linux-310)。APK 与索引均已签名，并由带版本号的 Cloudsmith 仓库提供。
+**Alpine：** [安装已签名的 Alpine 软件包](../cloudsmith.md#alpine-linux-320)。APK 与索引均已签名，并由带版本号的 Cloudsmith 仓库提供。
 
 **Linux 上的 Nix：** [使用已签名的 x86_64 缓存](../cloudsmith.md#nix-on-linux)，或下载 `autosecure.nix` 在本地构建。它通过 SHA-256 锁定发行版归档，并包含 nftables 所需工具：
 

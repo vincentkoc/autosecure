@@ -76,7 +76,7 @@ sudo dnf install autosecure
 
 Ces fichiers sont disponibles sur la [page des versions](https://github.com/vincentkoc/autosecure/releases). L'installation d'un paquet ne planifie aucune tâche et n'applique aucune règle.
 
-**Vérifiez avant d'installer.** Utilisez GitHub ou les [instructions signées Cloudsmith](../cloudsmith.md). Pour une version manuelle sans certificat Actions/Sigstore, vérifiez la signature **Verified** du [commit des sommes de contrôle](https://github.com/vincentkoc/autosecure/commit/ce077fd2acaae2659c520306ab451d6346e69136), confirmez son parent tagué et contrôlez `sha256sums.txt` avec `sha256sum -c --ignore-missing sha256sums.txt` (`sha256 -q` sur FreeBSD).
+**Vérifiez avant d'installer.** Utilisez GitHub ou les [instructions signées Cloudsmith](../cloudsmith.md). Pour une version manuelle sans certificat Actions/Sigstore, vérifiez la signature **Verified** du [commit des sommes de contrôle](https://github.com/vincentkoc/autosecure/commit/4285940b816c60bf79c39aa2de96a6c274d7b87e), confirmez son parent tagué et contrôlez `sha256sums.txt` avec `sha256sum -c --ignore-missing sha256sums.txt` (`sha256 -q` sur FreeBSD).
 
 **Versions signées par GitHub Actions :**
 
@@ -87,7 +87,7 @@ cosign verify-blob sha256sums.txt \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-**Alpine :** [installer le paquet Alpine signé](../cloudsmith.md#alpine-linux-310). L'APK et l'index sont tous deux signés sur le dépôt versionné Cloudsmith.
+**Alpine :** [installer le paquet Alpine signé](../cloudsmith.md#alpine-linux-320). L'APK et l'index sont tous deux signés sur le dépôt versionné Cloudsmith.
 
 **Nix sous Linux :** [utiliser le cache signé x86_64](../cloudsmith.md#nix-on-linux) ou compiler `autosecure.nix` localement :
 

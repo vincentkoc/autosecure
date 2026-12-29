@@ -76,7 +76,7 @@ sudo dnf install autosecure
 
 対象ファイルは[リリースページ](https://github.com/vincentkoc/autosecure/releases)にあります。パッケージをインストールしてもスケジュール実行やルール適用は行われません。
 
-**インストール前に検証してください。** GitHub からダウンロードするか、[署名済み Cloudsmith 手順](../cloudsmith.md)を使用します。手動リリースには Actions/Sigstore 証明書がないため、[チェックサムコミット](https://github.com/vincentkoc/autosecure/commit/ce077fd2acaae2659c520306ab451d6346e69136) の GitHub **Verified** 署名と親コミットを確認し、`sha256sums.txt` をバイト単位で比較して `sha256sum -c --ignore-missing sha256sums.txt`（FreeBSD は `sha256 -q`）で検証してください。
+**インストール前に検証してください。** GitHub からダウンロードするか、[署名済み Cloudsmith 手順](../cloudsmith.md)を使用します。手動リリースには Actions/Sigstore 証明書がないため、[チェックサムコミット](https://github.com/vincentkoc/autosecure/commit/4285940b816c60bf79c39aa2de96a6c274d7b87e) の GitHub **Verified** 署名と親コミットを確認し、`sha256sums.txt` をバイト単位で比較して `sha256sum -c --ignore-missing sha256sums.txt`（FreeBSD は `sha256 -q`）で検証してください。
 
 **GitHub Actions で署名されたリリース:** `sha256sums.txt`、`.sig`、`.pem` を空ディレクトリへダウンロードし、`TAG` を設定して以下を実行します。
 
@@ -87,7 +87,7 @@ cosign verify-blob sha256sums.txt \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-**Alpine:** [署名済み Alpine パッケージをインストール](../cloudsmith.md#alpine-linux-310)。APK とインデックスの両方が署名され、バージョン付き Cloudsmith リポジトリから配信されます。
+**Alpine:** [署名済み Alpine パッケージをインストール](../cloudsmith.md#alpine-linux-320)。APK とインデックスの両方が署名され、バージョン付き Cloudsmith リポジトリから配信されます。
 
 **Linux 上の Nix:** [署名済み x86_64 キャッシュを使用](../cloudsmith.md#nix-on-linux)するか、`autosecure.nix` をダウンロードしてローカルでビルドします。
 
