@@ -22,6 +22,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.tag_name || github.ref }}
           fetch-depth: 0
 
       - name: Resolve release tag
@@ -42,7 +43,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.22"
+          go-version: "1.23"
 
       - name: Install nfpm
         run: |
@@ -54,10 +55,7 @@ jobs:
 
       - name: Validate
         run: |
-          bash -n autosecure.sh
-          shellcheck autosecure.sh
-          make test
-          bash tests/test_urls.sh
+          make validate
 
       - name: Build release artifacts
         run: |
@@ -116,8 +114,10 @@ jobs:
         if: ${{ env.CLOUDSMITH_ENABLED == '1' }}
         run: |
           set -euo pipefail
-          sudo apt-get install -y rpm
-          python3 -m pip install cloudsmith-cli==1.32.3
+          sudo apt-get install -y rpm python3-venv
+          python3 -m venv "${RUNNER_TEMP}/cs-venv"
+          "${RUNNER_TEMP}/cs-venv/bin/pip" install cloudsmith-cli==1.32.3
+          echo "${RUNNER_TEMP}/cs-venv/bin" >> "$GITHUB_PATH"
 
       - name: Publish and verify signed distribution packages
         if: ${{ env.CLOUDSMITH_ENABLED == '1' }}
@@ -127,6 +127,7 @@ jobs:
           CLOUDSMITH_APT_TARGETS: ${{ vars.CLOUDSMITH_APT_TARGETS }}
           CLOUDSMITH_DISTRIBUTION: ${{ vars.CLOUDSMITH_DISTRIBUTION }}
           CLOUDSMITH_RELEASE: ${{ vars.CLOUDSMITH_RELEASE }}
+          CLOUDSMITH_RPM_TARGETS: ${{ vars.CLOUDSMITH_RPM_TARGETS }}
           CLOUDSMITH_RPM_DISTRIBUTION: ${{ vars.CLOUDSMITH_RPM_DISTRIBUTION }}
           CLOUDSMITH_RPM_RELEASE: ${{ vars.CLOUDSMITH_RPM_RELEASE }}
           CLOUDSMITH_RAW: ${{ vars.CLOUDSMITH_RAW }}
@@ -176,7 +177,6 @@ jobs:
             dist/autosecure-*.tar.gz
             dist/autosecure_*.deb
             dist/autosecure-*.rpm
-            dist/autosecure-*.apk
             dist/autosecure.nix
             dist/freebsd-port-*.tar.gz
             dist/sha256sums.txt

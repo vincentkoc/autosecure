@@ -3,8 +3,8 @@
 TAG ?=
 
 validate:
-	@for script in autosecure.sh tests/*.sh; do bash -n "$$script" || exit 1; done
-	shellcheck autosecure.sh scripts/check-feed.sh tests/*.sh
+	@for script in autosecure.sh scripts/*.sh tests/*.sh tests/manual/*.sh integrations/ansible/tests/test.sh; do bash -n "$$script" || exit 1; done
+	shellcheck autosecure.sh scripts/*.sh tests/*.sh tests/manual/*.sh integrations/ansible/tests/test.sh
 	$(MAKE) test
 	bash tests/test_urls.sh
 

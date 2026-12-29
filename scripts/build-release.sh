@@ -10,18 +10,25 @@ mkdir -p "$dist"
 if [[ -n $(ls -A "$dist") ]]; then echo 'Use an empty output directory' >&2; exit 1; fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+
+# Stamp the release version into a staged copy without mutating the checkout.
+sed "s/AUTOSECURE_VERSION:-dev/AUTOSECURE_VERSION:-$version/" autosecure.sh > "$work/autosecure.sh"
+grep -Fq "AUTOSECURE_VERSION:-$version" "$work/autosecure.sh"
+chmod 0755 "$work/autosecure.sh"
+[[ $(bash "$work/autosecure.sh" --version) == "autosecure $version" ]]
+
 name=autosecure-$tag
 mkdir -p "$work/$name/man"
-cp autosecure.sh README.md LICENSE.md "$work/$name/"
+cp "$work/autosecure.sh" "$work/$name/autosecure.sh"
+cp README.md LICENSE.md "$work/$name/"
 cp man/autosecure.8 "$work/$name/man/"
 tar --owner=0 --group=0 --numeric-owner -czf "$dist/$name.tar.gz" -C "$work" "$name"
 
 package() {
     local format=$1 arch=$2 filename=$3 bindir=/usr/local/bin
-    if [[ $format == apk ]]; then bindir=/usr/bin; fi
-    sed -e "s/__VERSION__/$version/g" -e "s/__ARCH__/$arch/g" -e "s|__BINDIR__|$bindir|g" \
+    sed -e "s/__VERSION__/$version/g" -e "s/__ARCH__/$arch/g" \
+        -e "s|__BINDIR__|$bindir|g" -e "s|__SCRIPT__|$work/autosecure.sh|g" \
         packaging/nfpm.yaml > "$work/nfpm.yaml"
-    if [[ $format == apk ]]; then echo 'release: "0"' >> "$work/nfpm.yaml"; fi
     nfpm package --config "$work/nfpm.yaml" --packager "$format" --target "$dist/$filename"
 }
 for deb in amd64 arm64; do
@@ -33,11 +40,12 @@ for deb in amd64 arm64; do
     package rpm "$rpm" "autosecure-$version-1.$rpm.rpm"
 done
 
-# Use stable tags for the native version conventions in apk and Ports.
+# Stable tags also produce Nix and FreeBSD port recipes referencing the tarball.
+# Alpine packages are built and signed natively via scripts/build-alpine.sh.
 if [[ $version != *-* ]]; then
-    package apk noarch "autosecure-$version-r0.apk"
     archive=$dist/$name.tar.gz
     hash=$(sha256sum "$archive" | cut -d ' ' -f1)
+    size=$(wc -c < "$archive" | tr -d ' ')
     sed -e "s/@VERSION@/$version/g" -e "s/@SHA256@/$hash/g" packaging/autosecure.nix.in > "$dist/autosecure.nix"
     port=$work/autosecure
     mkdir "$port"
@@ -46,7 +54,7 @@ if [[ $version != *-* ]]; then
     {
         echo "TIMESTAMP = $(date +%s)"
         echo "SHA256 ($name.tar.gz) = $hash"
-        echo "SIZE ($name.tar.gz) = $(stat -c %s "$archive")"
+        echo "SIZE ($name.tar.gz) = $size"
     } > "$port/distinfo"
     tar --owner=0 --group=0 --numeric-owner -czf "$dist/freebsd-port-$tag.tar.gz" -C "$work" autosecure
 fi

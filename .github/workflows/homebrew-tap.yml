@@ -30,7 +30,7 @@ jobs:
       - name: Checkout tap repository
         uses: actions/checkout@v4
         with:
-          repository: ${{ vars.HOMEBREW_TAP_REPO || 'vincentkoc/tap' }}
+          repository: ${{ vars.HOMEBREW_TAP_REPO || 'vincentkoc/homebrew-tap' }}
           token: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
 
       - name: Update formula
@@ -80,7 +80,9 @@ jobs:
             depends_on "python3"
 
             def install
-              bin.install "autosecure.sh" => "autosecure"
+              libexec.install "autosecure.sh" => "autosecure"
+              (bin/"autosecure").write_env_script libexec/"autosecure",
+                PATH: "#{Formula["bash"].opt_bin}:#{Formula["jq"].opt_bin}:#{Formula["python3"].opt_bin}:\${PATH}"
               man8.install "man/autosecure.8" if File.exist?("man/autosecure.8")
               doc.install "README.md", "LICENSE.md"
             end
