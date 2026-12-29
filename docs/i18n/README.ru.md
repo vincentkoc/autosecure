@@ -76,7 +76,7 @@ sudo dnf install autosecure
 
 Файлы размещены на [странице релизов](https://github.com/vincentkoc/autosecure/releases). Установка пакета не создаёт расписание и не применяет правила.
 
-**Проверяйте перед установкой.** Используйте GitHub или [подписанные инструкции Cloudsmith](../cloudsmith.md). Для ручных релизов без сертификата Actions/Sigstore проверьте подпись **Verified** у [коммита контрольных сумм](https://github.com/vincentkoc/autosecure/commit/ce077fd2acaae2659c520306ab451d6346e69136), сверьте родительский тег и проверьте `sha256sums.txt` через `sha256sum -c --ignore-missing sha256sums.txt` (`sha256 -q` во FreeBSD).
+**Проверяйте перед установкой.** Используйте GitHub или [подписанные инструкции Cloudsmith](../cloudsmith.md). Для ручных релизов без сертификата Actions/Sigstore проверьте подпись **Verified** у [коммита контрольных сумм](https://github.com/vincentkoc/autosecure/commit/4285940b816c60bf79c39aa2de96a6c274d7b87e), сверьте родительский тег и проверьте `sha256sums.txt` через `sha256sum -c --ignore-missing sha256sums.txt` (`sha256 -q` во FreeBSD).
 
 **Релизы, подписанные GitHub Actions:**
 
@@ -87,7 +87,7 @@ cosign verify-blob sha256sums.txt \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-**Alpine:** [установите подписанный пакет Alpine](../cloudsmith.md#alpine-linux-310). APK и индекс подписаны в версионированном репозитории Cloudsmith.
+**Alpine:** [установите подписанный пакет Alpine](../cloudsmith.md#alpine-linux-320). APK и индекс подписаны в версионированном репозитории Cloudsmith.
 
 **Nix в Linux:** [используйте подписанный кеш x86_64](../cloudsmith.md#nix-on-linux) или соберите `autosecure.nix` локально:
 
