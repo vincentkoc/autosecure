@@ -30,13 +30,13 @@ firewall-cmd() {
         --new-ipset=*) [[ $dir == "$mock/permanent" ]]; : > "$dir/${1#*=}.set"; return 0 ;;
         --ipset=*) f=$dir/${1#*=}.set; [[ -f $f ]] || die 'missing mock set' ;;
         --policy=*) [[ -f $dir/policy ]] || die 'missing mock policy' ;;
-        --zone=public) : ;;
+        --zone=public|--zone=external) : ;;
         *) die "Unexpected firewall command: $*" ;;
     esac
     case $2 in
         --add-ingress-zone=*|--add-egress-zone=*) : ;;
         --list-ingress-zones) echo HOST ;;
-        --list-egress-zones) echo public ;;
+        --list-egress-zones) echo "${FIREWALLD_ZONE:-public}" ;;
         --get-entries) cat "$f" ;;
         --add-entries-from-file=*) cat "${2#*=}" >> "$f" ;;
         --remove-entries-from-file=*) comm -23 "$f" "${2#*=}" > "$f.new"; mv "$f.new" "$f" ;;
@@ -106,4 +106,7 @@ if grep -q 'deny out to 2001:' "$mock/changes"; then exit 1; fi
 : > "$mock/changes"
 ufw_sync "$feed" "$work/dst"
 if grep -q 'deny out to' "$mock/changes"; then exit 1; fi
-echo 'PASS separate ingress and egress for UFW and firewalld'
+FIREWALLD_ZONE=external DRY_RUN=1 zone_sync "$feed" > "$work/ext.dry"
+grep -Fq -- '--zone=external' "$work/ext.dry"
+grep -Fq -- '--add-egress-zone=external' "$work/ext.dry"
+echo 'PASS separate ingress and egress for UFW and firewalld (including custom zone)'

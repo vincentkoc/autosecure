@@ -34,8 +34,17 @@ grep -F 'Managed matches: none' "$root/why"
 run why 2001:db8::ab > "$root/why"
 grep -F '2001:db8::/64 [inbound]' "$root/why"
 grep -F 'Managed matches: inbound' "$root/why"
+run why 127.0.0.1 > "$root/why-local"
+grep -F 'Excluded by: built-in reserved range 127.0.0.0/8' "$root/why-local"
+grep -F 'Managed matches: none' "$root/why-local"
 if (run why invalid) 2>/dev/null; then exit 1; fi
 cp "$STATE_DIR/history.json" "$root/last"
+IPV6_ENABLE=0 mode=fresh apply
+run why 2001:db8::ab > "$root/why-v6off"
+grep -F '(IPv6 disabled)' "$root/why-v6off"
+grep -F 'Managed matches: none' "$root/why-v6off"
+cp "$root/last" "$STATE_DIR/history.json"
+IPV6_ENABLE=1
 mode=failed
 if (apply) 2>/dev/null; then exit 1; fi
 cmp "$root/last" "$STATE_DIR/history.json"
