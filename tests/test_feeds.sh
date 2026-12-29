@@ -73,4 +73,17 @@ mv "$root/drop4" "$STATE_DIR/feeds/drop4"
 EGF=0; next_run; [[ ! -s $work/outbound ]]
 for f in "$STATE_DIR"/feeds/*; do printf '1\n198.51.100.111\n' > "$f"; done
 if (collect) 2>/dev/null; then exit 1; fi
+# IPv4-only mode skips downloading drop6 altogether.
+rm -rf "$STATE_DIR/feeds"
+mode=ok IPV6_ENABLE=0 DRY_RUN=1 OPTIONAL_FEEDS='' AUTOSECURE_EXTRA_FEEDS=''
+fetch_feed() {
+    case $1 in
+        */drop_v6.json) die 'should not fetch drop6 when IPV6_ENABLE=0' ;;
+        */drop_v4.json) printf '%s\n' '{"cidr":"192.0.2.0/24"}' '{"type":"metadata","records":1}' > "$2" ;;
+        *) echo 198.51.100.44 > "$2" ;;
+    esac
+}
+work=$(mktemp -d "$root/v4only.XXXXXX")
+collect
+if grep -q '^drop6 ' "$work/origins"; then exit 1; fi
 echo 'PASS: defaults, JSON integrity, directional isolation, service scope, custom cache identity, partial failures and expiry'

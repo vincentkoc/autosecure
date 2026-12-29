@@ -14,12 +14,13 @@ OPTIONAL_FEEDS=${AUTOSECURE_OPTIONAL_FEEDS:-}
 CACHE_HOURS=${AUTOSECURE_CACHE_HOURS:-48}
 AUTOSECURE_EXTRA_FEEDS=${AUTOSECURE_EXTRA_FEEDS:-${EXTRA_FEEDS:-}}
 CSF_DENY_FILE=${AUTOSECURE_CSF_DENY_FILE:-${CSF_DENY_FILE:-/etc/csf/csf.deny}}
+FIREWALLD_ZONE=${AUTOSECURE_FIREWALLD_ZONE:-public}
 IPFW_TABLE=${AUTOSECURE_IPFW_TABLE:-${IPFW_TABLE:-autosecure}}
 IPFW_RULE_NUM=${AUTOSECURE_IPFW_RULE_NUM:-${IPFW_RULE_NUM:-100}}
 PF_ANCHOR=${PF_ANCHOR:-autosecure}
 NFT_TABLE=${NFT_TABLE:-autosecure}
 ROLLBACK=0 DIFF=0 snapshot=''
-DRY_RUN=0 QUIET=0 DRY_RUN_OUTPUT='' work='' lock='' pending=''
+DRY_RUN=0 QUIET=0 DRY_RUN_OUTPUT='' work='' lock='' lock_file='' pending=''
 
 die() { printf 'autosecure: %s\n' "$*" >&2; exit 1; }
 notice() {
@@ -83,6 +84,7 @@ Environment:
   AUTOSECURE_CACHE_HOURS=48 (1-168)
   AUTOSECURE_EXTRA_FEEDS=<url1,url2,...>
   AUTOSECURE_EGF=0|1
+  AUTOSECURE_FIREWALLD_ZONE=<zone>
   AUTOSECURE_CSF_DENY_FILE=<path>
   AUTOSECURE_IPFW_TABLE=<name>
   AUTOSECURE_IPFW_RULE_NUM=<number>
@@ -105,6 +107,7 @@ _validate_settings() {
     for id in "$NFT_TABLE" "$IPFW_TABLE" "$PF_ANCHOR"; do
         [[ $id =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die 'invalid table or anchor name'
     done
+    [[ $FIREWALLD_ZONE =~ ^[A-Za-z0-9_.-]+$ ]] || die 'invalid firewalld zone'
     if [[ ! $IPFW_RULE_NUM =~ ^[1-9][0-9]{0,4}$ ]] || (( IPFW_RULE_NUM >= 65535 )); then die 'invalid ipfw rule number'; fi
 }
 choose_backend() {
@@ -183,11 +186,13 @@ FEEDS
     _parse_extra_feeds | awk '{print "custom",$0}'
 }
 fetch_feed() {
+    local max_bytes=26214400
     if command -v curl >/dev/null; then
-        curl -q -fsSL --proto '=https' --max-time 45 --retry 1 -o "$2" -- "$1"
+        curl -q -fsSL --proto '=https' --max-time 45 --max-filesize "$max_bytes" --retry 1 -o "$2" -- "$1"
     else
         wget -q --https-only -T 45 -t 2 -O "$2" -- "$1"
     fi
+    (( $(wc -c < "$2") <= max_bytes )) || { rm -f -- "$2"; return 1; }
 }
 
 # SHA-256 makes changing a custom URL invalidate just that cache, even if
@@ -248,6 +253,22 @@ def read(path, exceptions=False):
     return {v: list(ip.collapse_addresses(group)) for v, group in groups.items()}
 
 
+RESERVED = {
+    4: list(ip.collapse_addresses([
+        ip.ip_network(n) for n in (
+            '0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8',
+            '169.254.0.0/16', '172.16.0.0/12', '192.168.0.0/16',
+            '224.0.0.0/4', '240.0.0.0/4',
+        )
+    ])),
+    6: list(ip.collapse_addresses([
+        ip.ip_network(n) for n in (
+            '::/128', '::1/128', 'fc00::/7', 'fe80::/10', 'ff00::/8',
+        )
+    ])),
+}
+
+
 def check(groups, old):
     for v, nets in groups.items():
         span = sum(n.num_addresses for n in nets)
@@ -256,9 +277,14 @@ def check(groups, old):
         if any(n.prefixlen < (10 if v == 4 else 20) for n in nets):
             raise ValueError(f'overly broad IPv{v} network')
         if old is not None:
-            prev = sum(n.num_addresses for n in old[v])
-            if span > 8 * max(prev, 256) or (prev >= 256 and prev > 8 * span):
-                raise ValueError(f'unexpected IPv{v} coverage change')
+            if v == 4:
+                prev = sum(n.num_addresses for n in old[v])
+                if span > 8 * max(prev, 256) or (prev >= 256 and prev > 8 * span):
+                    raise ValueError('unexpected IPv4 coverage change')
+            else:
+                count, prev_count = len(nets), len(old[v])
+                if count > 8 * max(prev_count, 32) or (prev_count >= 32 and prev_count > 8 * count):
+                    raise ValueError('unexpected IPv6 coverage change')
 
 
 def subtract(nets, exclusions):
@@ -302,7 +328,8 @@ try:
         for name, source in zip(('canonical', 'egress'), args):
             write(root / name, read(Path(source)), {4: [], 6: []})
     elif mode == 'compile':
-        excluded = read(root / 'exceptions', exceptions=True)
+        user_exc = read(root / 'exceptions', exceptions=True)
+        excluded = {v: list(ip.collapse_addresses(user_exc[v] + RESERVED[v])) for v in (4, 6)}
         for name in ('list', 'outbound', 'ssh', 'web'):
             write(root / name, read(root / name), excluded)
     else:
@@ -349,7 +376,7 @@ collect() {
     mkdir -p "$work/origins.d"
     load_exceptions
     now=$(date +%s)
-    feed_sources > "$work/sources"
+    feed_sources | awk -v six="$IPV6_ENABLE" '!(six == 0 && $1 == "drop6")' > "$work/sources"
     notice "Feed sources configured: $(awk 'END {print NR}' "$work/sources")"
     mkdir -p "$work/staged" "$work/baseline"
     for group in raw both ssh web cins; do : > "$work/$group"; done
@@ -427,6 +454,7 @@ history_command() {
     local target=$FIREWALL_BACKEND
     case $FIREWALL_BACKEND in
         nft) target=$NFT_TABLE ;;
+        firewalld) target="firewalld:$FIREWALLD_ZONE" ;;
         pf) target=$PF_ANCHOR ;;
         ipfw) target=$IPFW_TABLE:$IPFW_RULE_NUM ;;
         csf) target=$CSF_DENY_FILE ;;
@@ -469,6 +497,18 @@ def record():
                             if s.partition('#')[0].strip()])
 
 
+RESERVED = {
+    4: [ip.ip_network(n) for n in (
+        '0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8',
+        '169.254.0.0/16', '172.16.0.0/12', '192.168.0.0/16',
+        '224.0.0.0/4', '240.0.0.0/4',
+    )],
+    6: [ip.ip_network(n) for n in (
+        '::/128', '::1/128', 'fc00::/7', 'fe80::/10', 'ff00::/8',
+    )],
+}
+
+
 def explain(current, value):
     addr = ip.ip_address(value)
     if '%' in value:
@@ -483,12 +523,17 @@ def explain(current, value):
             scope = 'inbound + outbound'
         elif current['policy']['backend'] == 'csf' and name != 'cins':
             scope = 'not enforced by CSF'
+        if addr.version == 6 and not current['policy']['ipv6']:
+            scope += ' (IPv6 disabled)'
         for entry in feed['entries']:
             if matches(entry):
                 print(f"{name} {entry} [{scope}] {feed['source']} fetched_at={feed['fetched_at']}")
     for exc in current['exceptions']:
         if matches(exc):
             print('Excluded by:', exc)
+    for reserved in RESERVED[addr.version]:
+        if addr in reserved:
+            print('Excluded by: built-in reserved range', reserved)
     hits = [label for name, label in scopes.items() if any(map(matches, current['lists'][name]))]
     print('Managed matches:', ', '.join(hits) or 'none')
     if unconfirmed:
@@ -633,13 +678,21 @@ apply_policy() {
 }
 
 publish_cache() {
-    local file
+    local file now saved
     mkdir -p "$STATE_DIR/feeds"
     for file in "$work/staged/"*; do
         [[ -f $file ]] || continue
         pending=$(mktemp "$STATE_DIR/feeds/.tmp.XXXXXXXX")
         cp "$file" "$pending"
         mv -f "$pending" "$STATE_DIR/feeds/${file##*/}"; pending=''
+    done
+    now=$(date +%s)
+    for file in "$STATE_DIR/feeds/custom-"*; do
+        [[ -f $file && ! -L $file && ${file##*/} =~ ^custom-[0-9a-f]{64}$ ]] || continue
+        if ! IFS= read -r saved < "$file" || [[ ! $saved =~ ^[1-9][0-9]{0,10}$ ]] ||
+            (( saved > now || now - saved >= CACHE_HOURS * 3600 )); then
+            rm -f -- "$file"
+        fi
     done
     pending=$(mktemp "$STATE_DIR/cache.XXXXXXXX")
     cp "$work/list" "$pending"
@@ -767,11 +820,13 @@ probe_nft() {
 
 show_status() {
     local NFT_TABLE=''
+    export LC_ALL=C
     umask 077
+    command -v python3 >/dev/null || die 'install Python 3 for network processing'
     trap cleanup EXIT
     work=$(mktemp -d "${TMPDIR:-/tmp}/autosecure.XXXXXXXX")
-    if [[ -f $STATE_DIR/history.json ]] && command -v nft >/dev/null &&
-        NFT_TABLE=$(jq -er '.current.policy | select(.backend=="nft") | .table' "$STATE_DIR/history.json") &&
+    if [[ -f $STATE_DIR/history.json ]] && command -v nft >/dev/null && command -v jq >/dev/null &&
+        NFT_TABLE=$(jq -er '.current.policy | select(.backend=="nft") | .table' "$STATE_DIR/history.json" 2>/dev/null) &&
         [[ $NFT_TABLE =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
         (probe_nft) 2>/dev/null || :
     fi
@@ -1013,7 +1068,7 @@ _as_scope() {
     local ingress egress
     ingress=$(firewall-cmd "$@" --list-ingress-zones) || die 'Cannot inspect ingress zones'
     egress=$(firewall-cmd "$@" --list-egress-zones) || die 'Cannot inspect egress zones'
-    [[ $ingress == HOST && $egress == public ]] || die 'Unexpected egress policy scope'
+    [[ $ingress == HOST && $egress == "$FIREWALLD_ZONE" ]] || die 'Unexpected egress policy scope'
 }
 
 zone_sync() {
@@ -1027,14 +1082,14 @@ zone_sync() {
     if [[ $EGF == 1 && -s ${2:-$1} ]]; then
         if [[ $DRY_RUN == 1 ]]; then
             printf 'firewall-cmd --permanent --new-policy=%s\n' "$id"
-            printf 'firewall-cmd --permanent --policy=%s --add-ingress-zone=HOST --add-egress-zone=public\n' "$id"
+            printf 'firewall-cmd --permanent --policy=%s --add-ingress-zone=HOST --add-egress-zone=%s\n' "$id" "$FIREWALLD_ZONE"
         else
             policies=$(firewall-cmd --permanent --get-policies) || die 'Cannot list permanent policies'
             if [[ " $policies " != *" $id "* ]]; then
                 firewall-cmd --permanent --new-policy="$id" || die 'Cannot create egress policy'
-                firewall-cmd --permanent --policy="$id" --add-ingress-zone=HOST || die 'Cannot bind HOST'
-                firewall-cmd --permanent --policy="$id" --add-egress-zone=public || die 'Cannot bind public'
                 : > "$STATE_DIR/$id.policy" || die 'Cannot record egress policy'
+                firewall-cmd --permanent --policy="$id" --add-ingress-zone=HOST || die 'Cannot bind HOST'
+                firewall-cmd --permanent --policy="$id" --add-egress-zone="$FIREWALLD_ZONE" || die "Cannot bind $FIREWALLD_ZONE"
             fi
             [[ -f $STATE_DIR/$id.policy ]] || die 'Unowned egress policy'
             policies=$(firewall-cmd --get-policies) || die 'Cannot list runtime policies'
@@ -1048,7 +1103,7 @@ zone_sync() {
     : > "$work/empty"
     for family in 4 6; do
         awk -v f="$family" 'NF && (index($0,":")?6:4)==f {print}' "$1" | sort -u > "$work/feed$family" || die 'Cannot split feed'
-        _as_set "${id}i$family" "$work/feed$family" "$family" source --zone=public
+        _as_set "${id}i$family" "$work/feed$family" "$family" source --zone="$FIREWALLD_ZONE"
         if [[ $EGF == 1 ]]; then
             awk -v f="$family" 'NF && (index($0,":")?6:4)==f {print}' "${2:-$1}" | sort -u > "$work/out$family" || die 'Cannot split egress feed'
             _as_set "${id}o$family" "$work/out$family" "$family" destination --policy="$id"
@@ -1299,12 +1354,18 @@ cleanup() {
     if [[ -n $snapshot ]]; then rm -f -- "$snapshot"; fi
     if [[ -n $pending ]]; then rm -f -- "$pending"; fi
     if [[ -n $work ]]; then rm -rf -- "$work"; fi
-    if [[ -n $lock ]]; then rmdir "$lock"; fi
+    if [[ -n $lock ]]; then rm -f -- "$lock/pid"; rmdir "$lock"; fi
+    if [[ -n $lock_file ]]; then exec 9>&-; fi
 }
 run() {
     case ${1:-} in
         rollback) [[ $# == 1 ]] || die 'usage: autosecure rollback'; ROLLBACK=1; shift ;;
-        why) [[ $# == 2 ]] || die 'usage: autosecure why <ip>'; history_command why "$2"; return ;;
+        why)
+            [[ $# == 2 ]] || die 'usage: autosecure why <ip>'
+            export LC_ALL=C
+            command -v python3 >/dev/null || die 'install Python 3 for network processing'
+            history_command why "$2"
+            return ;;
         status)
             [[ $# == 1 || ( $# == 2 && $2 == --json ) ]] || die 'usage: autosecure status [--json]'
             if [[ $# == 2 ]]; then show_status json; else show_status text; fi
@@ -1329,7 +1390,7 @@ run() {
     if (( ! DRY_RUN && EUID != 0 )); then die 'use root for apply or --dry-run for preview'; fi
     (( ROLLBACK )) || command -v curl >/dev/null || command -v wget >/dev/null || die 'install curl or wget'
     command -v python3 >/dev/null || die 'install Python 3 for network processing'
-    command -v jq >/dev/null || die 'install jq for Spamhaus DROP JSON'
+    (( ROLLBACK )) || command -v jq >/dev/null || die 'install jq for Spamhaus DROP JSON'
     choose_backend
     if (( ROLLBACK )) && [[ $FIREWALL_BACKEND != nft ]]; then die 'rollback requires nft'; fi
     if (( ! QUIET )) && [[ -t 2 ]]; then _print_startup_header >&2; fi
@@ -1338,8 +1399,15 @@ run() {
     trap 'exit 1' HUP INT TERM
     if (( ! DRY_RUN )); then
         mkdir -p "$STATE_DIR"
-        mkdir "$STATE_DIR/refresh.lock" || die 'another refresh may be running'
-        lock=$STATE_DIR/refresh.lock
+        if command -v flock >/dev/null; then
+            exec 9>"$STATE_DIR/refresh.lockfile" || die 'cannot open refresh lock'
+            flock -n 9 || die 'another refresh may be running'
+            lock_file=$STATE_DIR/refresh.lockfile
+        else
+            mkdir "$STATE_DIR/refresh.lock" || die 'another refresh may be running'
+            lock=$STATE_DIR/refresh.lock
+            printf '%s\n' "$$" > "$lock/pid" || true
+        fi
     fi
     work=$(mktemp -d "${TMPDIR:-/tmp}/autosecure.XXXXXXXX")
     if (( ! ROLLBACK )); then collect; fi
@@ -1351,4 +1419,4 @@ run() {
     notice "[$FIREWALL_BACKEND] Applied feed (entries: total=$total, ipv4=$v4, ipv6=$v6)."
     notice "Completed using backend: $FIREWALL_BACKEND."
 }
-if [[ ${BASH_SOURCE[0]} == "$0" ]]; then run "$@"; fi
+if [[ ${BASH_SOURCE[0]:-$0} == "$0" ]]; then run "$@"; fi

@@ -159,4 +159,7 @@ echo '00100 allow ip from any to any' > "$tmpdir/rules"
 if (ipfw_sync "$tmpdir/dryrun_list.txt") 2>/dev/null; then exit 1; fi
 if grep -Eq 'delete|flush|table autosecure destroy' "$tmpdir/ipfw.log"; then exit 1; fi
 for FIREWALL_BACKEND in csf ipfw; do _validate_settings; done
-printf 'PASS: malformed CSF blocks and occupied ipfw slots preserved\n'
+FIREWALLD_ZONE=external _validate_settings
+if (FIREWALLD_ZONE='bad zone'; _validate_settings) 2>/dev/null; then exit 1; fi
+bash -s -- --version < "$WORKDIR/autosecure.sh" | grep -Fq 'autosecure '
+printf 'PASS: malformed CSF blocks, occupied ipfw slots, zone validation and stdin execution\n'
